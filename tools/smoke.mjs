@@ -108,6 +108,27 @@ try {
   if (chips.camera === 'ok') pass('камера-заглушка открылась', chips.cameraText);
   else fail('камера (fake device) не открылась', JSON.stringify(chips));
 
+  // Ориентация кадра: переключение меняет CSS-трансформации видео и оверлея.
+  const orient = await page.evaluate(() => {
+    const select = document.querySelector('#orient-select');
+    if (!select) return { ok: false };
+    select.value = 'rot180';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    const videoT = getComputedStyle(document.querySelector('#video')).transform;
+    const overlayT = getComputedStyle(document.querySelector('#overlay')).transform;
+    return { ok: true, value: select.value, videoT, overlayT };
+  });
+  if (orient.ok && orient.videoT !== 'none' && orient.overlayT !== 'none') {
+    pass('ориентация кадра переключается', `${orient.value}: video=${orient.videoT}, overlay=${orient.overlayT}`);
+  } else {
+    fail('ориентация кадра не переключилась', JSON.stringify(orient));
+  }
+  await page.evaluate(() => {
+    const select = document.querySelector('#orient-select');
+    select.value = 'mirror';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+
   // Проверка на реальных пикселях: фотография открытой ладони через MediaPipe.
   const photo = await page.evaluate(() => window.__tabletype.detectImage('/tests/fixtures/palm-open.jpg'));
   const hand = photo.left || photo.right;
@@ -220,7 +241,31 @@ try {
     document.querySelector('#video').style.visibility = 'hidden';
   });
   await page.screenshot({ path: path.join('docs', 'screenshot-qwerty.png') });
+  // Как это выглядит в перевёрнутом виде (когда камера смотрит иначе):
+  // заново показываем синтетические руки, чтобы на снимке был скелет.
+  await page.evaluate(async () => {
+    const { synthResult } = await import('/app/engine/synth.js');
+    const aspect = 16 / 9;
+    const result = synthResult(
+      {
+        Left: { extension: { thumb: 1, index: 1, middle: 1, ring: 1, pinky: 1 }, wrist: [0.72, 0.92], handScale: 0.19, mirror: false, rotation: 0.02 },
+        Right: { extension: { thumb: 1, index: 1, middle: 1, ring: 1, pinky: 1 }, wrist: [0.28, 0.92], handScale: 0.19, mirror: true, rotation: -0.02 },
+      },
+      { aspect },
+    );
+    const now = performance.now();
+    for (let i = 0; i < 5; i++) window.__tabletype.processDetection(result, now - (5 - i) * 33, aspect);
+    window.__tabletype.calibrate();
+    const select = document.querySelector('#orient-select');
+    select.value = 'rot180';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await sleep(80);
+  await page.screenshot({ path: path.join('docs', 'screenshot-qwerty-rot180.png') });
   await page.evaluate(() => {
+    const select = document.querySelector('#orient-select');
+    select.value = 'mirror';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
     document.querySelector('#video').style.visibility = '';
   });
 

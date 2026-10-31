@@ -19,6 +19,7 @@ import { CalibrationWizard } from './engine/calibration.js';
 import { MouseMode } from './engine/mouse.js';
 import { MouseBridge } from './ui/mouse.js';
 import { ClickSound } from './ui/sound.js';
+import { normalizeOrientation, videoTransform, overlayTransform, ORIENTATION_LABELS } from './engine/orientation.js';
 import { demoFrames } from './engine/synth.js';
 import { drawOverlay, syncCanvas } from './ui/overlay.js';
 import { Panels } from './ui/panels.js';
@@ -53,6 +54,7 @@ const DEFAULT_SETTINGS = {
   soundVolume: 0.6,
   soundPreset: 'typewriter',
   soundMiss: true,
+  orientation: 'mirror',
   settingsVersion: 2,
 };
 
@@ -162,6 +164,7 @@ function loadSettings() {
   merged.soundVolume = clampNumber(merged.soundVolume, 0, 1, 0.6);
   if (!['typewriter', 'mechanical', 'soft'].includes(merged.soundPreset)) merged.soundPreset = 'typewriter';
   merged.soundMiss = Boolean(merged.soundMiss);
+  merged.orientation = normalizeOrientation(merged.orientation);
   merged.swapHands = Boolean(merged.swapHands);
   merged.showSkeleton = Boolean(merged.showSkeleton);
   merged.tapEnabled = Boolean(merged.tapEnabled);
@@ -254,6 +257,7 @@ function syncSettingsUI() {
   $('set-sound-vol').value = s.soundVolume;
   $('out-sound-vol').textContent = Number(s.soundVolume).toFixed(2);
   $('set-sound-miss').checked = s.soundMiss;
+  $('orient-select').value = s.orientation;
   $('set-qwerty-relocate').value = s.qwertyRelocateMs / 1000;
   $('out-qwerty-relocate').textContent = (s.qwertyRelocateMs / 1000).toFixed(1);
   $('set-qwerty-combo').value = s.qwertyComboMs;
@@ -942,6 +946,20 @@ function runDemoInstant(text = demoText(), lang = state.lang) {
 // камера и модель
 // ---------------------------------------------------------------------------
 
+function applyOrientation() {
+  const value = normalizeOrientation(state.settings.orientation);
+  const videoEl = $('video');
+  const overlayEl = $('overlay');
+  if (videoEl) {
+    videoEl.style.transform = videoTransform(value);
+    videoEl.style.transformOrigin = 'center center';
+  }
+  if (overlayEl) {
+    overlayEl.style.transform = overlayTransform(value);
+    overlayEl.style.transformOrigin = 'center center';
+  }
+}
+
 function onVideoReady() {
   const w = video.videoWidth || 1280;
   const h = video.videoHeight || 720;
@@ -1120,6 +1138,7 @@ function draw(now) {
     hands: state.hands,
     grid: state.grid,
     qwerty: qwertyView(),
+    orientation: state.settings.orientation,
     wizard: state.wizardView,
     mouse: state.mouse.active ? state.mouse : null,
     hoverCellId: state.hoverCell ? state.hoverCell.id : null,
@@ -1289,6 +1308,12 @@ function bindUI() {
     state.settings.mouseInvertY = event.target.checked;
     state.mouse.invertY = event.target.checked;
     saveSettings();
+  });
+  $('orient-select').addEventListener('change', (event) => {
+    state.settings.orientation = normalizeOrientation(event.target.value);
+    saveSettings();
+    applyOrientation();
+    panels.setLast([], `вид кадра: ${ORIENTATION_LABELS[state.settings.orientation]}`);
   });
   $('set-sound').addEventListener('change', (event) => {
     state.settings.soundEnabled = event.target.checked;
@@ -1509,6 +1534,7 @@ function init() {
   );
   syncSettingsUI();
   bindUI();
+  applyOrientation();
 
   if (state.mode === 'grid') panels.setMode('grid');
 

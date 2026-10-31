@@ -8,6 +8,7 @@
  */
 
 import { HAND_EDGES } from '../engine/geometry.js';
+import { labelInverse } from '../engine/orientation.js';
 
 const COLORS = {
   left: '#38bdf8',
@@ -28,6 +29,25 @@ const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 const MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
 const ROLES = ['Left', 'Right'];
 const BIT_LABELS = ['большой', 'указательный', 'средний', 'безымянный', 'мизинец'];
+
+let ORIENTATION = 'mirror';
+
+/** Текст поверх перевёрнутого/зеркального оверлея — контр-трансформация. */
+function drawTextUpright(ctx, text, x, y) {
+  const inverse = labelInverse(ORIENTATION);
+  if (inverse === 'none') {
+    ctx.fillText(text, x, y);
+    return;
+  }
+  ctx.save();
+  ctx.translate(x, y);
+  if (inverse === 'scaleX') ctx.scale(-1, 1);
+  else if (inverse === 'rotate180') ctx.rotate(Math.PI);
+  else if (inverse === 'scaleY') ctx.scale(1, -1);
+  ctx.translate(-x, -y);
+  ctx.fillText(text, x, y);
+  ctx.restore();
+}
 
 export function syncCanvas(canvas, aspect = 16 / 9) {
   const w = 1280;
@@ -92,13 +112,13 @@ function drawGrid(ctx, s, w, h) {
       ctx.font = `${big ? 600 : 500} ${Math.max(9, fontSize)}px ${FONT}`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(cell.label, x + cw / 2, y + ch / 2 + (big ? 1 : 0));
+      drawTextUpright(ctx, cell.label, x + cw / 2, y + ch / 2 + (big ? 1 : 0));
 
       if (big && cell.system) {
         ctx.font = `500 ${Math.max(7, 8.5 * k)}px ${FONT}`;
         ctx.fillStyle = isPressed ? 'rgba(4, 18, 28, 0.7)' : 'rgba(34, 211, 238, 0.55)';
         const desc = cell.token === 'space' ? 'пробел' : cell.token === 'backspace' ? 'удалить' : cell.token === 'enter' ? 'ввод' : cell.token === 'lang' ? 'язык' : '';
-        if (desc) ctx.fillText(desc, x + cw / 2, y + ch - 12 * k);
+        if (desc) drawTextUpright(ctx, desc, x + cw / 2, y + ch - 12 * k);
       }
     }
 
@@ -183,7 +203,7 @@ function drawHand(ctx, hand, showSkeleton, { w, h, k }) {
     ctx.font = `800 ${Math.max(9, 12 * k)}px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(label, wrist[0], wrist[1] + badgeR * 1.1 + 0.5);
+    drawTextUpright(ctx, label, wrist[0], wrist[1] + badgeR * 1.1 + 0.5);
     ctx.restore();
   }
 }
@@ -218,7 +238,7 @@ function drawChordCard(ctx, s, w, h, k) {
     const ry = y + 34 * k + ri * 36 * k;
     ctx.fillStyle = row.color;
     ctx.textAlign = 'left';
-    ctx.fillText(row.label, startX, ry);
+    drawTextUpright(ctx, row.label, startX, ry);
 
     for (let i = 0; i < 5; i++) {
       const cx = dotStart + gap * i + gap / 2;
@@ -240,7 +260,7 @@ function drawChordCard(ctx, s, w, h, k) {
         ctx.fillStyle = '#04121c';
         ctx.font = `800 ${Math.max(7, 9 * k)}px ${FONT}`;
         ctx.textAlign = 'center';
-        ctx.fillText(row.label === 'Л' ? 'Л' : 'П', cx, ry + 0.5);
+        drawTextUpright(ctx, row.label === 'Л' ? 'Л' : 'П', cx, ry + 0.5);
       }
     }
   });
@@ -249,17 +269,17 @@ function drawChordCard(ctx, s, w, h, k) {
   ctx.font = `500 ${Math.max(8, 10 * k)}px ${MONO}`;
   ctx.fillStyle = COLORS.muted;
   ctx.textAlign = 'right';
-  ctx.fillText(code, x + cardW - 14 * k, y + 14 * k);
+  drawTextUpright(ctx, code, x + cardW - 14 * k, y + 14 * k);
 
   // Строка состояния + прогресс удержания.
   ctx.textAlign = 'left';
   ctx.font = `500 ${Math.max(8, 10 * k)}px ${FONT}`;
   if (s.pendingCode) {
     ctx.fillStyle = COLORS.accent;
-    ctx.fillText('печатаю…', startX, y + cardH - 13 * k);
+    drawTextUpright(ctx, 'печатаю…', startX, y + cardH - 13 * k);
   } else if (!s.armed) {
     ctx.fillStyle = COLORS.muted;
-    ctx.fillText('отдых: согни все пальцы', startX, y + cardH - 13 * k);
+    drawTextUpright(ctx, 'отдых: согни все пальцы', startX, y + cardH - 13 * k);
   }
 
   const barY = y + cardH - 6 * k;
@@ -291,16 +311,16 @@ function drawWizardCard(ctx, wiz, w, h, k) {
   ctx.textBaseline = 'top';
   ctx.fillStyle = COLORS.accent;
   ctx.font = `800 ${Math.max(10, 13 * k)}px ${FONT}`;
-  ctx.fillText(`${wiz.title} · шаг ${wiz.step}`, x + 18 * k, y + 12 * k);
+  drawTextUpright(ctx, `${wiz.title} · шаг ${wiz.step}`, x + 18 * k, y + 12 * k);
 
   ctx.fillStyle = COLORS.text;
   ctx.font = `500 ${Math.max(9, 11.5 * k)}px ${FONT}`;
-  ctx.fillText(wiz.hint || '', x + 18 * k, y + 36 * k);
+  drawTextUpright(ctx, wiz.hint || '', x + 18 * k, y + 36 * k);
 
   if (wiz.targetLabel) {
     ctx.fillStyle = COLORS.accentSoft;
     ctx.font = `700 ${Math.max(10, 13 * k)}px ${FONT}`;
-    ctx.fillText(wiz.targetLabel, x + 18 * k, y + 58 * k);
+    drawTextUpright(ctx, wiz.targetLabel, x + 18 * k, y + 58 * k);
   }
 
   const { done, total } = wiz.progress || { done: 0, total: 0 };
@@ -316,7 +336,7 @@ function drawWizardCard(ctx, wiz, w, h, k) {
     ctx.fillStyle = COLORS.muted;
     ctx.font = `600 ${Math.max(8, 10 * k)}px ${MONO}`;
     ctx.textAlign = 'right';
-    ctx.fillText(`${done}/${total}`, x + cardW - 18 * k, y + cardH - 32 * k);
+    drawTextUpright(ctx, `${done}/${total}`, x + cardW - 18 * k, y + cardH - 32 * k);
   }
   ctx.restore();
 }
@@ -350,7 +370,7 @@ function drawQwerty(ctx, s, w, h, k) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = active ? '#ffffff' : COLORS.text;
-    ctx.fillText(c.key, c.center.x * w, c.center.y * h);
+    drawTextUpright(ctx, c.key, c.center.x * w, c.center.y * h);
   }
 
   // По три клавиши под каждым большим пальцем.
@@ -370,7 +390,7 @@ function drawQwerty(ctx, s, w, h, k) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = active ? '#ffffff' : COLORS.text;
-    ctx.fillText(th.label, cx, cy);
+    drawTextUpright(ctx, th.label, cx, cy);
   }
 
   // Статус: обратный отсчёт переезда и shift.
@@ -396,7 +416,7 @@ function drawQwerty(ctx, s, w, h, k) {
     ctx.fillStyle = '#cffafe';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, w / 2, 29 * k);
+    drawTextUpright(ctx, text, w / 2, 29 * k);
   }
 
   if (q.shift) {
@@ -412,7 +432,7 @@ function drawQwerty(ctx, s, w, h, k) {
     ctx.font = `800 ${fs(13 * k)}px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('SHIFT', bx + bw / 2, 29 * k);
+    drawTextUpright(ctx, 'SHIFT', bx + bw / 2, 29 * k);
   }
 }
 
@@ -501,7 +521,7 @@ function drawEffects(ctx, s, w, h, k) {
     ctx.font = `700 ${Math.max(13, (e.kind === 'error' ? 15 : 22) * k)}px ${FONT}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
-    ctx.fillText(e.label, x, y - (16 + p * 28) * k);
+    drawTextUpright(ctx, e.label, x, y - (16 + p * 28) * k);
     ctx.restore();
   }
 }
@@ -512,6 +532,7 @@ function drawEffects(ctx, s, w, h, k) {
 export function drawOverlay(canvas, s) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
+  ORIENTATION = s.orientation || 'mirror';
   const { w, h } = { w: canvas.width, h: canvas.height };
   const k = w / 1280;
   ctx.clearRect(0, 0, w, h);

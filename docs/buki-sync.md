@@ -120,12 +120,19 @@ TableType (`app/engine/qwerty.js`, `app/main.js`, `app/ui/overlay.js`):
 ладони, тап указательным — ЛКМ, указательный+средний — ПКМ, качание среднего —
 скролл; поднятая рука — пауза. В настройках: чувствительность, инверсия X/Y.
 
-### 2.8 Что пока НЕ перенесено из «Буки»
+### 2.8 Ориентация кадра (новое)
+
+Переключатель **вид кадра**: зеркало / как камера / сверху-вниз / 180°.
+Видео и оверлей трансформируются согласованно (это проверено тестом на
+CSS-матрицах), а подписи на оверлее контр-трансформируются и остаются
+читаемыми. Модуль `app/engine/orientation.js` + тест. Это готовый паттерн,
+который можно забрать в «Буки».
+
+### 2.9 Что пока НЕ перенесено из «Буки»
 
 - `audio.js` (микрофон подтверждает удар) и `trainer.js` (тренажёр уровней) —
   полировка после стабильной печати.
-- Ориентация кадра (зеркало/180°), эконом-режим 640×480 и drag/двойной клик
-  мыши — следующие этапы.
+- Эконом-режим 640×480 и drag/двойной клик мыши — следующие этапы.
 
 ---
 
@@ -188,16 +195,17 @@ TableType (`app/engine/qwerty.js`, `app/main.js`, `app/ui/overlay.js`):
 
 | Команда | Результат |
 |---|---|
-| `npm test` | **53/53** |
-| `node tools/smoke.mjs` (headless Chrome) | **21/21** |
+| `npm test` | **54/54** |
+| `node tools/smoke.mjs` (headless Chrome) | **22/22** |
 | `node tools/qa-probe.mjs` | **22/22** |
 
 Изменённые файлы: `app/engine/pipeline.js`, `app/engine/tap.js`,
 `app/engine/synth.js`, `app/engine/qwerty.js`, `app/engine/calibration.js`
 (новый), `app/engine/mouse.js` (новый), `app/main.js`, `app/ui/overlay.js`,
-`app/ui/panels.js`, `app/ui/mouse.js` (новый), `app/ui/sound.js` (новый), `app/index.html`,
-`app/styles.css`, `tests/engine.test.mjs`, `tests/qwerty.test.mjs`,
-`tests/calibration.test.mjs` (новый), `tests/mouse.test.mjs` (новый),
+`app/ui/panels.js`, `app/ui/mouse.js` (новый), `app/ui/sound.js` (новый), `app/engine/orientation.js`
+(новый), `app/index.html`, `app/styles.css`, `tests/engine.test.mjs`,
+`tests/qwerty.test.mjs`, `tests/calibration.test.mjs` (новый),
+`tests/mouse.test.mjs` (новый), `tests/orientation.test.mjs` (новый),
 `tests/qa-extra.test.mjs`, `tools/smoke.mjs`, `docs/design.md`,
 `docs/qwerty-mode.md`, `README.md`, `scripts/mouse_server.py`,
 `scripts/mouse-server.sh`, этот файл.

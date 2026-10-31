@@ -46,6 +46,12 @@
           </div>
           <div class="toolbar">
             <select id="cam-select" class="sel-cam" title="Выбрать камеру" aria-label="Камера"></select>
+            <select id="orient-select" class="sel-cam" title="Ориентация кадра" aria-label="Ориентация кадра">
+              <option value="mirror">вид: зеркало</option>
+              <option value="normal">вид: как камера</option>
+              <option value="flipY">вид: сверху-вниз</option>
+              <option value="rot180">вид: 180°</option>
+            </select>
             <div class="segmented" id="mode-switch">
               <button type="button" data-mode="qwerty" class="active">QWERTY</button>
               <button type="button" data-mode="chord">Аккорды</button>
