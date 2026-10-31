@@ -14,6 +14,7 @@ import { LANG_MAPS, validateMap, tokenLabel } from './engine/maps.js';
 import { TextEngine } from './engine/text.js';
 import { TapDetector, DwellSelector } from './engine/tap.js';
 import { buildGrid, hitTest, fitGridRectFromHands, DEFAULT_GRID_RECT } from './engine/layout.js';
+import { SplitKeyboard, QwertyResolver } from './engine/qwerty.js';
 import { demoFrames } from './engine/synth.js';
 import { drawOverlay, syncCanvas } from './ui/overlay.js';
 import { Panels } from './ui/panels.js';
@@ -23,7 +24,7 @@ const $ = (id) => document.getElementById(id);
 const STORAGE_KEY = 'tabletype.settings.v1';
 
 const DEFAULT_SETTINGS = {
-  mode: 'chord',
+  mode: 'qwerty',
   lang: 'ru',
   holdMs: 120,
   chordMode: 'neutral',
@@ -35,6 +36,11 @@ const DEFAULT_SETTINGS = {
   tapEnabled: true,
   tapSensitivity: 1,
   gridRect: { ...DEFAULT_GRID_RECT },
+  // QWERTY: переезд клавиатуры только после стольких мс неподвижности кисти.
+  qwertyRelocateMs: 3000,
+  qwertyComboMs: 80,
+  cameraId: '',
+  settingsVersion: 2,
 };
 
 const video = $('video');
@@ -54,6 +60,10 @@ const state = {
   tap: new TapDetector(),
   dwell: new DwellSelector(),
   grid: buildGrid(DEFAULT_GRID_RECT, 'ru'),
+  qwerty: null,
+  qwertyResolver: null,
+  qwertyStatus: null,
+  cameraDevices: [],
   hands: { Left: null, Right: null },
   pointer: null,
   hoverCell: null,
@@ -108,7 +118,11 @@ function loadSettings() {
     stored = {};
   }
   const merged = { ...DEFAULT_SETTINGS, ...stored, gridRect: { ...DEFAULT_GRID_RECT, ...(stored.gridRect || {}) } };
-  if (merged.mode !== 'grid') merged.mode = 'chord';
+  const storedVersion = Number(stored.settingsVersion) || 1;
+  if (!['qwerty', 'grid', 'chord'].includes(merged.mode)) merged.mode = 'qwerty';
+  // Миграция: до v2 основным режимом был аккордный — переводим на QWERTY.
+  if (storedVersion < 2) merged.mode = 'qwerty';
+  merged.settingsVersion = 2;
   if (!['ru', 'en'].includes(merged.lang)) merged.lang = 'ru';
   if (!['neutral', 'direct'].includes(merged.chordMode)) merged.chordMode = 'neutral';
   merged.holdMs = clampNumber(merged.holdMs, 60, 300, 120);
@@ -116,6 +130,9 @@ function loadSettings() {
   merged.exitThreshold = clampNumber(merged.exitThreshold, 0.25, 0.75, 0.45);
   merged.gridDwellMs = clampNumber(merged.gridDwellMs, 120, 900, 320);
   merged.tapSensitivity = clampNumber(merged.tapSensitivity, 0.4, 2.5, 1);
+  merged.qwertyRelocateMs = clampNumber(merged.qwertyRelocateMs, 1000, 6000, 3000);
+  merged.qwertyComboMs = clampNumber(merged.qwertyComboMs, 40, 150, 80);
+  merged.cameraId = typeof merged.cameraId === 'string' ? merged.cameraId : '';
   merged.swapHands = Boolean(merged.swapHands);
   merged.showSkeleton = Boolean(merged.showSkeleton);
   merged.tapEnabled = Boolean(merged.tapEnabled);
@@ -166,6 +183,9 @@ function createEngine() {
   state.tap.setSensitivity(s.tapSensitivity);
   state.dwell.setDwellMs(s.gridDwellMs);
   state.grid = buildGrid(s.gridRect, state.lang);
+  state.qwerty = new SplitKeyboard({ relocateMs: s.qwertyRelocateMs });
+  state.qwertyResolver = new QwertyResolver(state.qwerty, { windowMs: s.qwertyComboMs });
+  state.qwertyStatus = state.qwerty.status();
 }
 
 function syncSettingsUI() {
@@ -184,6 +204,10 @@ function syncSettingsUI() {
   $('set-tap').checked = s.tapEnabled;
   $('set-tap-sens').value = s.tapSensitivity;
   $('out-tap').textContent = s.tapSensitivity.toFixed(1);
+  $('set-qwerty-relocate').value = s.qwertyRelocateMs / 1000;
+  $('out-qwerty-relocate').textContent = (s.qwertyRelocateMs / 1000).toFixed(1);
+  $('set-qwerty-combo').value = s.qwertyComboMs;
+  $('out-qwerty-combo').textContent = String(s.qwertyComboMs);
   for (const dim of ['x', 'y', 'w', 'h']) $(`set-rect-${dim}`).value = s.gridRect[dim];
 }
 
@@ -197,11 +221,12 @@ function syncRectSliders() {
 
 function setMode(mode) {
   if (state.demo) stopDemo();
-  state.mode = mode === 'grid' ? 'grid' : 'chord';
+  state.mode = ['qwerty', 'grid', 'chord'].includes(mode) ? mode : 'qwerty';
   state.settings.mode = state.mode;
   state.decoder.reset();
   state.dwell.reset();
   state.tap.reset();
+  state.qwertyResolver?.reset();
   state.pendingCode = null;
   state.chordProgress = 0;
   state.armed = true;
@@ -211,6 +236,14 @@ function setMode(mode) {
   state.pressedCellId = null;
   panels.setMode(state.mode);
   if (state.mode === 'grid') state.grid = buildGrid(state.settings.gridRect, state.lang);
+  if (state.mode === 'qwerty') {
+    panels.setLast(
+      [],
+      state.qwerty?.ready
+        ? 'QWERTY: клавиши — сектора под пальцами. Тапнул — напечатал. Рывок рукой клавиатуру не двигает.'
+        : 'QWERTY: положите руки ладонями к камере и нажмите «калибровать QWERTY».',
+    );
+  }
   saveSettings();
 }
 
@@ -310,6 +343,7 @@ function processDetection(result, tMs, aspect) {
   state.now = tMs;
 
   if (state.mode === 'chord') processChord(hands, tMs);
+  else if (state.mode === 'qwerty') processQwerty(hands, tMs);
   else processGrid(hands, tMs);
 
   if (state.recording) recordFrame(tMs);
@@ -365,6 +399,110 @@ function processGrid(hands, tMs) {
       fireToken(hit.token, tMs, { source: 'tap', cell: hit, point: { x: tap.x, y: tap.y } });
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// QWERTY-режим: сектора под пальцами, тапы, комбо, 3-секундная стабильность
+// ---------------------------------------------------------------------------
+
+function processQwerty(hands, tMs) {
+  const kb = state.qwerty;
+  kb.aspect = state.aspect;
+  kb.track(hands, tMs);
+  state.qwertyStatus = kb.status(tMs);
+
+  const taps = state.tap.update(hands, tMs);
+  if (taps.length) {
+    // Любой тап замораживает позу клавиатуры: во время удара пальцы
+    // смещаются, и клавиши не должны ехать за ними.
+    kb.freeze(tMs);
+    for (const tap of taps) {
+      const side = tap.hand === 'Right' ? 'R' : 'L';
+      const st = state.qwertyStatus.sides[side];
+      if (!st?.ready || st.misaligned) {
+        addEffect('клавиатура не на месте', tap.x, tap.y, 'error');
+        continue;
+      }
+      state.qwertyResolver.push(tap);
+    }
+  }
+
+  const res = state.qwertyResolver.flush(tMs);
+  if (res) applyQwertyResult(res, tMs);
+  state.qwertyResolver.dropStale(tMs);
+}
+
+function applyQwertyResult(res, tMs) {
+  if (res.kind === 'combo' && res.tokens.length === 0) {
+    addEffect('SHIFT', res.point.x, res.point.y, 'ok');
+    panels.setLast([], 'shift: следующая буква — заглавная');
+    return;
+  }
+  if (res.kind === 'miss' || !res.tokens.length) return;
+  fireTokens(res.tokens, tMs, {
+    source: 'qwerty',
+    point: res.point,
+    code: res.kind === 'combo' ? (res.ids || []).join('+') : undefined,
+  });
+}
+
+/** Геометрия и подсветка клавиш под текущими пальцами — для оверлея. */
+function qwertyView() {
+  if (state.mode !== 'qwerty' || !state.qwerty) return null;
+  const kb = state.qwerty;
+  kb.aspect = state.aspect;
+  const sectors = kb.sectors();
+  const hot = new Set();
+  for (const role of ['Left', 'Right']) {
+    const hand = state.hands[role];
+    if (!hand || hand.stale) continue;
+    for (const finger of ['thumb', 'index', 'middle', 'ring', 'pinky']) {
+      const tip = hand.tips?.[finger];
+      if (!tip) continue;
+      const cell = kb.cellFor({ hand: role, finger, x: tip.x, y: tip.y });
+      if (!cell) continue;
+      hot.add(cell.kind === 'thumb' ? cell.colId : `${cell.colId}:${cell.row}`);
+    }
+  }
+  return {
+    sectors,
+    hot,
+    status: state.qwertyStatus || kb.status(state.now),
+    shift: Boolean(state.qwertyResolver?.shift),
+    ready: kb.ready,
+  };
+}
+
+function onCalibrate() {
+  if (state.mode === 'qwerty') {
+    state.qwerty.aspect = state.aspect;
+    const done = state.qwerty.calibrate(state.hands, state.now);
+    if (done.L || done.R) {
+      state.qwertyResolver.reset();
+      state.tap.reset();
+      state.qwertyStatus = state.qwerty.status(state.now);
+      const what =
+        done.L && done.R
+          ? 'клавиатура зафиксирована'
+          : done.L
+            ? 'левая клавиатура зафиксирована'
+            : 'правая клавиатура зафиксирована';
+      addEffect('OK', 0.5, 0.25, 'ok');
+      panels.setLast([], `${what} — тапайте пальцами по секторам`);
+      panels.hideBanner();
+    } else {
+      panels.showBanner(
+        'Нет рук в кадре',
+        'Покажите обе руки ладонями к камере, затем нажмите «калибровать QWERTY» ещё раз.',
+      );
+    }
+    return;
+  }
+  if (state.mode === 'grid') {
+    calibrateGrid();
+    return;
+  }
+  panels.showBanner('В режиме аккордов калибровка не нужна', 'Переключитесь на QWERTY или сетку.');
 }
 
 function pickPointer(hands) {
@@ -503,6 +641,10 @@ function demoText() {
 }
 
 function startDemo() {
+  if (state.demo) return;
+  // Демо — аккордное: переключаемся до флага demo, иначе setMode его остановит.
+  state.demoPrevMode = state.mode;
+  if (state.mode !== 'chord') setMode('chord');
   state.demo = true;
   state.demoFrames = demoFrames({ lang: state.lang, text: demoText(), fps: 30 });
   state.demoIdx = 0;
@@ -520,7 +662,6 @@ function startDemo() {
   state.text.setText('');
   panels.setText('', state.text.stats());
   panels.setFiredCount(0);
-  if (state.mode !== 'chord') setMode('chord');
   panels.setDemo(true);
   panels.hideStageHint();
   $('btn-demo').textContent = '■ остановить демо';
@@ -556,7 +697,13 @@ function stopDemo() {
   state.chordProgress = 0;
   state.pointer = null;
   panels.setHands(null, NEUTRAL_CODE);
-  if (state.text.text) panels.setLast([], `демо завершено: «${state.text.text}»`);
+  const prev = state.demoPrevMode && state.demoPrevMode !== 'chord' ? state.demoPrevMode : null;
+  state.demoPrevMode = null;
+  if (prev) {
+    setMode(prev);
+  } else if (state.text.text) {
+    panels.setLast([], `демо завершено: «${state.text.text}»`);
+  }
 }
 
 /**
@@ -609,6 +756,12 @@ async function detectImage(url) {
 /** Синхронный прогон демо — для автотестов и скриншотов без rAF. */
 function runDemoInstant(text = demoText(), lang = state.lang) {
   const frames = demoFrames({ lang, text, fps: 30 });
+  // Демо всегда аккордное: временно переключаем режим, чтобы кадры шли
+  // через тот же конвейер, и возвращаем режим обратно.
+  const prevMode = state.mode;
+  const prevSetting = state.settings.mode;
+  state.mode = 'chord';
+  state.settings.mode = 'chord';
   state.analyzer.reset();
   state.presence.reset();
   state.decoder.reset();
@@ -616,6 +769,8 @@ function runDemoInstant(text = demoText(), lang = state.lang) {
   state.text.setText('');
   for (const frame of frames) processDetection(frame.result, frame.t, 16 / 9);
   panels.setText(state.text.text, state.text.stats());
+  state.mode = prevMode;
+  state.settings.mode = prevSetting;
   return state.text.text;
 }
 
@@ -632,7 +787,47 @@ function onVideoReady() {
   panels.hideStageHint();
 }
 
-async function initCamera() {
+async function refreshCameraSelect() {
+  const sel = $('cam-select');
+  if (!sel) return;
+  try {
+    const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput');
+    state.cameraDevices = devices;
+    const current = state.settings.cameraId || '';
+    sel.innerHTML = '';
+    const auto = document.createElement('option');
+    auto.value = '';
+    auto.textContent = devices.length ? 'камера по умолчанию' : 'камера…';
+    sel.appendChild(auto);
+    devices.forEach((d, i) => {
+      const opt = document.createElement('option');
+      opt.value = d.deviceId;
+      opt.textContent = d.label || `камера ${i + 1}`;
+      sel.appendChild(opt);
+    });
+    // Сохранённая камера могла отвалиться (внешнюю отключили) — сбрасываем.
+    if (current && !devices.some((d) => d.deviceId === current)) {
+      state.settings.cameraId = '';
+      saveSettings();
+    }
+    sel.value = state.settings.cameraId || '';
+  } catch (err) {
+    console.warn('[TableType] enumerateDevices', err);
+  }
+}
+
+function stopCamera() {
+  try {
+    mediaStream?.getTracks().forEach((track) => track.stop());
+  } catch {
+    /* ignore */
+  }
+  mediaStream = null;
+  cameraReady = false;
+  if (video) video.srcObject = null;
+}
+
+async function initCamera(deviceId = state.settings.cameraId || '') {
   panels.setCamera('loading');
   if (!navigator.mediaDevices?.getUserMedia) {
     panels.setCamera('error');
@@ -642,25 +837,34 @@ async function initCamera() {
     );
     return;
   }
+  stopCamera();
   try {
-    mediaStream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: {
-        width: { ideal: 1280 },
-        height: { ideal: 720 },
-        frameRate: { ideal: 30, max: 60 },
-        facingMode: 'user',
-      },
-    });
-    video.srcObject = mediaStream;
+    const videoConstraints = {
+      width: { ideal: 1280 },
+      height: { ideal: 720 },
+      frameRate: { ideal: 30, max: 60 },
+    };
+    if (deviceId) videoConstraints.deviceId = { exact: deviceId };
+    else videoConstraints.facingMode = 'user';
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: videoConstraints });
+    mediaStream = stream;
+    video.srcObject = stream;
     await video.play();
     if (video.videoWidth) onVideoReady();
     else await new Promise((resolve) => video.addEventListener('loadedmetadata', () => { onVideoReady(); resolve(); }, { once: true }));
     cameraReady = true;
     panels.setCamera('ok');
+    await refreshCameraSelect();
     panels.setFootStatus(landmarker ? 'камера и модель готовы' : 'камера готова, модель загружается…');
   } catch (err) {
     console.error('[TableType] camera error', err);
+    // Сохранённая камера исчезла (отключили внешнюю) — включаем по умолчанию.
+    if (deviceId && ['OverconstrainedError', 'NotFoundError', 'DevicesNotFoundError'].includes(err?.name)) {
+      state.settings.cameraId = '';
+      saveSettings();
+      panels.showBanner('Камера не найдена', 'Выбранная камера пропала — включаю камеру по умолчанию.');
+      return initCamera('');
+    }
     const denied = ['NotAllowedError', 'SecurityError', 'PermissionDeniedError'].includes(err?.name);
     panels.setCamera(denied ? 'denied' : 'error');
     panels.showBanner(
@@ -671,6 +875,12 @@ async function initCamera() {
     );
     panels.showStageHint('Камера недоступна', 'Можно посмотреть демо без камеры — кнопка под видео.');
   }
+}
+
+async function restartCamera(deviceId = '') {
+  stopCamera();
+  await initCamera(deviceId);
+  await refreshCameraSelect();
 }
 
 async function initModel() {
@@ -745,6 +955,7 @@ function draw(now) {
     mode: state.mode,
     hands: state.hands,
     grid: state.grid,
+    qwerty: qwertyView(),
     hoverCellId: state.hoverCell ? state.hoverCell.id : null,
     dwellProgress: state.dwellProgress,
     pressedCellId: state.pressedCellId,
@@ -862,7 +1073,19 @@ function bindUI() {
   });
 
   $('btn-demo').addEventListener('click', () => (state.demo ? stopDemo() : startDemo()));
-  $('btn-calibrate').addEventListener('click', calibrateGrid);
+  $('btn-calibrate').addEventListener('click', onCalibrate);
+  $('cam-select').addEventListener('change', async (event) => {
+    state.settings.cameraId = event.target.value || '';
+    saveSettings();
+    panels.hideBanner();
+    await restartCamera(state.settings.cameraId);
+    panels.setLast([], state.settings.cameraId ? 'камера переключена' : 'камера по умолчанию');
+  });
+  if (navigator.mediaDevices?.addEventListener) {
+    navigator.mediaDevices.addEventListener('devicechange', () => {
+      refreshCameraSelect().catch(() => {});
+    });
+  }
   $('btn-swap').addEventListener('click', () => {
     state.settings.swapHands = !state.settings.swapHands;
     state.analyzer.opts.swapHandedness = state.settings.swapHands;
@@ -936,6 +1159,20 @@ function bindUI() {
     key: 'tapSensitivity',
     fmt: (v) => v.toFixed(1),
     apply: (v) => state.tap.setSensitivity(v),
+  });
+  $('set-qwerty-relocate').addEventListener('input', (event) => {
+    const sec = parseFloat(event.target.value);
+    state.settings.qwertyRelocateMs = Math.round(sec * 1000);
+    state.qwerty.relocateMs = state.settings.qwertyRelocateMs;
+    $('out-qwerty-relocate').textContent = sec.toFixed(1);
+    saveSettings();
+  });
+  $('set-qwerty-combo').addEventListener('input', (event) => {
+    const ms = Math.round(parseFloat(event.target.value));
+    state.settings.qwertyComboMs = ms;
+    state.qwertyResolver.windowMs = ms;
+    $('out-qwerty-combo').textContent = String(ms);
+    saveSettings();
   });
 
   $('set-chord-mode').addEventListener('change', (event) => {
@@ -1032,7 +1269,12 @@ function init() {
   panels.setLang(state.lang);
   panels.setHands(null, NEUTRAL_CODE);
   panels.setText('', state.text.stats());
-  panels.setLast([], 'Старт: выпрями указательный палец левой руки — это «е». Все аккорды — в «шпаргалке».');
+  panels.setLast(
+    [],
+    state.mode === 'qwerty'
+      ? 'QWERTY: положите руки на стол и нажмите «калибровать QWERTY» — появятся сектора клавиш под пальцами.'
+      : 'Старт: выпрями указательный палец левой руки — это «е». Все аккорды — в «шпаргалке».',
+  );
   syncSettingsUI();
   bindUI();
 
@@ -1059,6 +1301,10 @@ function init() {
     fireToken,
     downloadRecording,
     getText: () => state.text.text,
+    getQwerty: () => state.qwerty,
+    calibrate: onCalibrate,
+    refreshCameraSelect,
+    restartCamera,
   };
 }
 

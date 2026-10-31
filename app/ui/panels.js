@@ -130,15 +130,22 @@ export class Panels {
   }
 
   setMode(mode) {
-    const isChord = mode === 'chord';
-    if (this.el.modeChip) this.el.modeChip.textContent = isChord ? 'АККОРДЫ' : 'СЕТКА';
+    const labels = { qwerty: 'QWERTY', chord: 'АККОРДЫ', grid: 'СЕТКА' };
+    if (this.el.modeChip) this.el.modeChip.textContent = labels[mode] || 'QWERTY';
     this.root.querySelectorAll('#mode-switch button').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.mode === mode);
     });
+    const calBtn = this.root.querySelector('#btn-calibrate');
+    if (calBtn) {
+      calBtn.textContent = mode === 'qwerty' ? 'калибровать QWERTY' : mode === 'grid' ? 'калибровать сетку' : 'калибровать';
+    }
     if (this.el.modeHint) {
-      this.el.modeHint.textContent = isChord
-        ? 'Пальцы согнуты на столе, выпрямляй нужные — аккорд печатается, когда удержан. Между буквами верни руку в «отдых» (все пальцы согнуты).'
-        : 'Сетка: наведи палец на клетку и подержи (или тапни). Верхний ряд — пробел/удаление/язык. Кнопка «калибровать сетку» подгоняет её под руки.';
+      this.el.modeHint.textContent =
+        mode === 'qwerty'
+          ? 'QWERTY: руки на столе, клавиши — веерные сектора под пальцами. Тап = нажатие, комбо двух пальцев = одна клавиша. Клавиатура не едет за рукой: после 3 с покоя переезжает.'
+          : mode === 'chord'
+            ? 'Пальцы согнуты на столе, выпрямляй нужные — аккорд печатается, когда удержан. Между буквами верни руку в «отдых» (все пальцы согнуты).'
+            : 'Сетка: наведи палец на клетку и подержи (или тапни). Верхний ряд — пробел/удаление/язык. Кнопка «калибровать сетку» подгоняет её под руки.';
     }
   }
 

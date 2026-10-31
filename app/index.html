@@ -22,7 +22,7 @@
           <span class="chip" id="chip-model" data-state="loading"><i class="dot"></i><span class="chip-text">модель…</span></span>
           <span class="chip" id="chip-hands" data-state="idle"><i class="dot"></i><span class="chip-text">руки: —</span></span>
           <span class="chip chip-mono" id="chip-fps">— FPS</span>
-          <span class="chip chip-mode" id="chip-mode">АККОРДЫ</span>
+          <span class="chip chip-mode" id="chip-mode">QWERTY</span>
         </div>
       </header>
 
@@ -44,12 +44,14 @@
             </div>
           </div>
           <div class="toolbar">
+            <select id="cam-select" class="sel-cam" title="Выбрать камеру" aria-label="Камера"></select>
             <div class="segmented" id="mode-switch">
-              <button type="button" data-mode="chord" class="active">Аккорды</button>
+              <button type="button" data-mode="qwerty" class="active">QWERTY</button>
+              <button type="button" data-mode="chord">Аккорды</button>
               <button type="button" data-mode="grid">Сетка</button>
             </div>
             <button type="button" class="btn btn-accent" id="btn-demo">▶ демо без камеры</button>
-            <button type="button" class="btn" id="btn-calibrate">калибровать сетку</button>
+            <button type="button" class="btn" id="btn-calibrate">калибровать QWERTY</button>
             <button type="button" class="btn" id="btn-swap" title="Поменять руки (если Л и П перепутаны)">Л↔П</button>
             <button type="button" class="btn" id="btn-record"><span class="rec-dot"></span>запись</button>
             <button type="button" class="btn" id="btn-export" disabled>⬇ данные</button>
@@ -57,7 +59,7 @@
             <button type="button" class="btn" id="btn-settings">⚙ настройки</button>
           </div>
           <p class="mode-hint" id="mode-hint">
-            Держи пальцы согнутыми на столе, выпрямляй нужные — аккорд печатается, когда удержан ~0,12 с.
+            QWERTY: руки на столе, клавиши — веерные сектора под пальцами. Тап = нажатие, комбо двух пальцев = одна клавиша. Клавиатура не едет за рукой: после 3 с покоя переезжает.
           </p>
         </section>
 
@@ -138,6 +140,27 @@
         </div>
 
         <div class="settings-grid">
+          <section class="settings-block">
+            <h3>QWERTY-клавиатура</h3>
+            <p class="muted small">
+              Сектора под пальцами; у каждого большого пальца три клавиши. Если сдвинуть руку,
+              клавиатура останется на месте и переедет только после указанного покоя.
+            </p>
+            <label class="setting-row">
+              <span>Переезд после покоя, с <output id="out-qwerty-relocate">3.0</output></span>
+              <input type="range" id="set-qwerty-relocate" min="1" max="6" step="0.5" value="3" />
+            </label>
+            <label class="setting-row">
+              <span>Окно комбо, мс <output id="out-qwerty-combo">80</output></span>
+              <input type="range" id="set-qwerty-combo" min="40" max="150" step="10" value="80" />
+            </label>
+            <p class="muted small">
+              Комбо: правые указательный+средний — ⌫; левые указательный+средний — ⏎;
+              оба указательных — пробел; оба больших — shift; левые безымянный+мизинец — «!»;
+              правые безымянный+мизинец — «?».
+            </p>
+          </section>
+
           <section class="settings-block">
             <h3>Аккорды</h3>
             <label class="setting-row">

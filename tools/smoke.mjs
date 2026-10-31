@@ -133,6 +133,82 @@ try {
   if (chordState.mapSize > 40) pass('раскладка загружена', `${chordState.mapSize} аккордов`);
   else fail('раскладка пустая', JSON.stringify(chordState));
 
+  // QWERTY: выбор камеры, калибровка по синтетическим рукам, сектора и тап.
+  const camOptions = await page.$$eval('#cam-select option', (els) => els.length);
+  if (camOptions >= 1) pass('выбор камеры доступен', `${camOptions} вариант(а)`);
+  else fail('в списке камер нет вариантов');
+
+  const qwerty = await page.evaluate(async () => {
+    const { synthResult } = await import('/app/engine/synth.js');
+    const aspect = 16 / 9;
+    const result = synthResult(
+      {
+        Left: { extension: { thumb: 1, index: 1, middle: 1, ring: 1, pinky: 1 }, wrist: [0.72, 0.92], handScale: 0.19, mirror: false, rotation: 0.02 },
+        Right: { extension: { thumb: 1, index: 1, middle: 1, ring: 1, pinky: 1 }, wrist: [0.28, 0.92], handScale: 0.19, mirror: true, rotation: -0.02 },
+      },
+      { aspect },
+    );
+    for (let i = 0; i < 4; i++) window.__tabletype.processDetection(result, 1000 + i * 33, aspect);
+    window.__tabletype.calibrate();
+    const kb = window.__tabletype.state.qwerty;
+    const sectors = kb.sectors();
+    const cell = sectors.columns.find((c) => c.side === 'L' && c.finger === 'index' && !c.extra && c.row === 1);
+    window.__tabletype.fireToken('clear', 1100);
+    window.__tabletype.state.qwertyResolver.push({
+      hand: 'Left',
+      finger: 'index',
+      x: cell.center.x,
+      y: cell.center.y,
+      t: 1200,
+      speed: 5,
+    });
+    window.__tabletype.processDetection({ landmarks: [], handedness: [] }, 1400, aspect);
+    return {
+      mode: window.__tabletype.state.mode,
+      chip: document.querySelector('#chip-mode')?.textContent,
+      cells: sectors.columns.length,
+      thumbs: sectors.thumbs.length,
+      text: window.__tabletype.getText(),
+      lastTokens: window.__tabletype.state.lastTokens,
+    };
+  });
+  if (qwerty.mode === 'qwerty' && qwerty.chip === 'QWERTY') pass('QWERTY — режим по умолчанию', qwerty.chip);
+  else fail('режим по умолчанию не QWERTY', JSON.stringify(qwerty));
+  if (qwerty.cells === 36 && qwerty.thumbs === 6) {
+    pass('сектора QWERTY построены', `${qwerty.cells} секторов, ${qwerty.thumbs} thumb-клавиш`);
+  } else {
+    fail('сектора QWERTY не построены', JSON.stringify(qwerty));
+  }
+  if (qwerty.text === 'а') pass('тап по сектору печатает букву', JSON.stringify(qwerty.lastTokens));
+  else fail('тап по сектору не напечатал', JSON.stringify(qwerty));
+
+  // Для скриншота: показываем синтетические руки поверх секторов (presence
+  // держит их 220 мс, поэтому снимок успевает застать).
+  await page.evaluate(async () => {
+    const { synthResult } = await import('/app/engine/synth.js');
+    const aspect = 16 / 9;
+    const result = synthResult(
+      {
+        Left: { extension: { thumb: 1, index: 1, middle: 1, ring: 1, pinky: 1 }, wrist: [0.72, 0.92], handScale: 0.19, mirror: false, rotation: 0.02 },
+        Right: { extension: { thumb: 1, index: 1, middle: 1, ring: 1, pinky: 1 }, wrist: [0.28, 0.92], handScale: 0.19, mirror: true, rotation: -0.02 },
+      },
+      { aspect },
+    );
+    const now = performance.now();
+    for (let i = 0; i < 5; i++) window.__tabletype.processDetection(result, now - (5 - i) * 33, aspect);
+    window.__tabletype.calibrate();
+  });
+  await sleep(60);
+  // Для документации: прячем «зелёную» заглушку камеры, оставляем только
+  // сектора и скелеты рук.
+  await page.evaluate(() => {
+    document.querySelector('#video').style.visibility = 'hidden';
+  });
+  await page.screenshot({ path: path.join('docs', 'screenshot-qwerty.png') });
+  await page.evaluate(() => {
+    document.querySelector('#video').style.visibility = '';
+  });
+
   // Переключение режима.
   await page.click('#mode-switch [data-mode="grid"]');
   await page.waitForFunction(() => window.__tabletype.state.mode === 'grid', { timeout: 5000 });

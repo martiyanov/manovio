@@ -274,6 +274,99 @@ function drawChordCard(ctx, s, w, h, k) {
   ctx.restore();
 }
 
+function drawQwerty(ctx, s, w, h, k) {
+  const q = s.qwerty;
+  if (!q) return;
+  const hot = q.hot || new Set();
+  const role = (side) => (side === 'L' ? 'Left' : 'Right');
+  const fs = (px) => Math.max(9, Math.round(px));
+
+  // Веерные сектора: трапеции, расширяющиеся от запястья.
+  for (const c of q.sectors.columns) {
+    const pts = c.points.map((p) => [p.x * w, p.y * h]);
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+    const active = hot.has(c.id);
+    ctx.fillStyle = active ? 'rgba(34, 211, 238, 0.34)' : 'rgba(13, 23, 38, 0.62)';
+    ctx.fill();
+    ctx.lineWidth = (active ? 2.2 : 1.1) * k;
+    ctx.strokeStyle = active ? COLORS.accent : 'rgba(148, 163, 184, 0.38)';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    const cellH = Math.hypot(pts[0][0] - pts[3][0], pts[0][1] - pts[3][1]);
+    ctx.font = `600 ${fs(Math.min(cellH * 0.52, 30 * k))}px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = active ? '#ffffff' : COLORS.text;
+    ctx.fillText(c.key, c.center.x * w, c.center.y * h);
+  }
+
+  // По три клавиши под каждым большим пальцем.
+  for (const th of q.sectors.thumbs) {
+    const cx = th.center.x * w;
+    const cy = th.center.y * h;
+    const r = Math.max(9, th.radius * w);
+    const active = hot.has(`${th.side}:thumb:${th.slot}`);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = active ? 'rgba(34, 211, 238, 0.4)' : 'rgba(13, 23, 38, 0.62)';
+    ctx.fill();
+    ctx.lineWidth = (active ? 2.2 : 1.1) * k;
+    ctx.strokeStyle = active ? COLORS.accent : 'rgba(148, 163, 184, 0.38)';
+    ctx.stroke();
+    ctx.font = `600 ${fs(Math.min(r * 0.95, 16 * k))}px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = active ? '#ffffff' : COLORS.text;
+    ctx.fillText(th.label, cx, cy);
+  }
+
+  // Статус: обратный отсчёт переезда и shift.
+  const st = q.status;
+  const sideStatus = st?.sides || {};
+  const countdown = Math.max(
+    sideStatus.L?.countdownMs ?? 0,
+    sideStatus.R?.countdownMs ?? 0,
+  );
+  if (countdown > 0) {
+    const text = `позиция изменилась · клавиатура переедет через ${(countdown / 1000).toFixed(1)} с`;
+    ctx.font = `600 ${fs(13 * k)}px ${FONT}`;
+    const tw = ctx.measureText(text).width;
+    const pad = 12 * k;
+    const boxX = (w - tw) / 2 - pad;
+    const boxW = tw + pad * 2;
+    roundRect(ctx, boxX, 14 * k, boxW, 30 * k, 9 * k);
+    ctx.fillStyle = 'rgba(3, 8, 16, 0.78)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.5)';
+    ctx.lineWidth = 1.2 * k;
+    ctx.stroke();
+    ctx.fillStyle = '#cffafe';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, w / 2, 29 * k);
+  }
+
+  if (q.shift) {
+    const bw = 96 * k;
+    const bx = w - bw - 16 * k;
+    roundRect(ctx, bx, 14 * k, bw, 30 * k, 9 * k);
+    ctx.fillStyle = 'rgba(34, 211, 238, 0.25)';
+    ctx.fill();
+    ctx.strokeStyle = COLORS.accent;
+    ctx.lineWidth = 1.5 * k;
+    ctx.stroke();
+    ctx.fillStyle = '#e8f0fa';
+    ctx.font = `800 ${fs(13 * k)}px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('SHIFT', bx + bw / 2, 29 * k);
+  }
+}
+
 function drawPointer(ctx, s, w, h, k) {
   if (!s.pointer) return;
   const x = s.pointer.x * w;
@@ -333,11 +426,12 @@ export function drawOverlay(canvas, s) {
   ctx.clearRect(0, 0, w, h);
 
   if (s.mode === 'grid') drawGrid(ctx, s, w, h);
+  else if (s.mode === 'qwerty') drawQwerty(ctx, s, w, h, k);
   for (const role of ROLES) {
     const hand = s.hands?.[role];
     if (hand) drawHand(ctx, hand, s.showSkeleton, { w, h, k });
   }
   if (s.mode === 'grid') drawPointer(ctx, s, w, h, k);
-  else drawChordCard(ctx, s, w, h, k);
+  else if (s.mode === 'chord') drawChordCard(ctx, s, w, h, k);
   drawEffects(ctx, s, w, h, k);
 }
