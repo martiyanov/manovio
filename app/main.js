@@ -1,0 +1,1103 @@
+/**
+ * TableType — клавиатура без клавиатуры.
+ *
+ * Главный модуль: камера -> MediaPipe HandLandmarker -> анализ рук ->
+ * режимы ввода (аккорды / сетка) -> текст -> отрисовка.
+ *
+ * Всё считается локально в браузере, кадры никуда не отправляются.
+ */
+
+import { FilesetResolver, HandLandmarker } from './vendor/mediapipe/vision_bundle.mjs';
+import { HandAnalyzer, HandPresenceBuffer } from './engine/pipeline.js';
+import { ChordDecoder, bitsFromHands, codeFromBits, parseCode, NEUTRAL_CODE } from './engine/chord.js';
+import { LANG_MAPS, validateMap, tokenLabel } from './engine/maps.js';
+import { TextEngine } from './engine/text.js';
+import { TapDetector, DwellSelector } from './engine/tap.js';
+import { buildGrid, hitTest, fitGridRectFromHands, DEFAULT_GRID_RECT } from './engine/layout.js';
+import { demoFrames } from './engine/synth.js';
+import { drawOverlay, syncCanvas } from './ui/overlay.js';
+import { Panels } from './ui/panels.js';
+import { renderCheatSheet } from './ui/cheat.js';
+
+const $ = (id) => document.getElementById(id);
+const STORAGE_KEY = 'tabletype.settings.v1';
+
+const DEFAULT_SETTINGS = {
+  mode: 'chord',
+  lang: 'ru',
+  holdMs: 120,
+  chordMode: 'neutral',
+  enterThreshold: 0.62,
+  exitThreshold: 0.45,
+  swapHands: false,
+  showSkeleton: true,
+  gridDwellMs: 320,
+  tapEnabled: true,
+  tapSensitivity: 1,
+  gridRect: { ...DEFAULT_GRID_RECT },
+};
+
+const video = $('video');
+const overlay = $('overlay');
+const stage = $('stage');
+const panels = new Panels(document);
+
+const state = {
+  settings: null,
+  mode: 'chord',
+  lang: 'ru',
+  maps: null,
+  text: new TextEngine(''),
+  analyzer: null,
+  presence: null,
+  decoder: null,
+  tap: new TapDetector(),
+  dwell: new DwellSelector(),
+  grid: buildGrid(DEFAULT_GRID_RECT, 'ru'),
+  hands: { Left: null, Right: null },
+  pointer: null,
+  hoverCell: null,
+  dwellProgress: 0,
+  chordCode: NEUTRAL_CODE,
+  pendingCode: null,
+  chordProgress: 0,
+  armed: true,
+  effects: [],
+  lastTokens: [],
+  pressedCellId: null,
+  pressedAt: 0,
+  gridLastFire: null,
+  aspect: 16 / 9,
+  fps: 0,
+  fpsFrames: 0,
+  fpsStart: performance.now(),
+  lastPanelAt: 0,
+  lastVideoTime: -1,
+  lastDetectAt: 0,
+  swapWarningShown: false,
+  recording: null,
+  lastRecording: null,
+  demo: false,
+  demoFrames: [],
+  demoIdx: 0,
+  demoStart: 0,
+  demoDoneAt: 0,
+  now: 0,
+};
+
+let landmarker = null;
+let cameraReady = false;
+let mediaStream = null;
+let rafId = 0;
+
+// ---------------------------------------------------------------------------
+// настройки и раскладки
+// ---------------------------------------------------------------------------
+
+function clampNumber(value, min, max, fallback) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+function loadSettings() {
+  let stored = {};
+  try {
+    stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') || {};
+  } catch {
+    stored = {};
+  }
+  const merged = { ...DEFAULT_SETTINGS, ...stored, gridRect: { ...DEFAULT_GRID_RECT, ...(stored.gridRect || {}) } };
+  if (merged.mode !== 'grid') merged.mode = 'chord';
+  if (!['ru', 'en'].includes(merged.lang)) merged.lang = 'ru';
+  if (!['neutral', 'direct'].includes(merged.chordMode)) merged.chordMode = 'neutral';
+  merged.holdMs = clampNumber(merged.holdMs, 60, 300, 120);
+  merged.enterThreshold = clampNumber(merged.enterThreshold, 0.45, 0.9, 0.62);
+  merged.exitThreshold = clampNumber(merged.exitThreshold, 0.25, 0.75, 0.45);
+  merged.gridDwellMs = clampNumber(merged.gridDwellMs, 120, 900, 320);
+  merged.tapSensitivity = clampNumber(merged.tapSensitivity, 0.4, 2.5, 1);
+  merged.swapHands = Boolean(merged.swapHands);
+  merged.showSkeleton = Boolean(merged.showSkeleton);
+  merged.tapEnabled = Boolean(merged.tapEnabled);
+  const r = merged.gridRect;
+  merged.gridRect = {
+    x: clampNumber(r.x, 0, 0.98, 0.06),
+    y: clampNumber(r.y, 0, 0.98, 0.54),
+    w: clampNumber(r.w, 0.2, 0.98, 0.88),
+    h: clampNumber(r.h, 0.15, 0.98, 0.42),
+  };
+  return merged;
+}
+
+function saveSettings() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state.settings));
+  } catch {
+    /* приватный режим — не критично */
+  }
+}
+
+function loadMaps() {
+  const maps = { ru: LANG_MAPS.ru, en: LANG_MAPS.en };
+  for (const lang of ['ru', 'en']) {
+    try {
+      const raw = localStorage.getItem(`tabletype.map.${lang}`);
+      if (!raw) continue;
+      const obj = JSON.parse(raw);
+      if (validateMap(obj).ok) maps[lang] = obj;
+    } catch {
+      /* битый JSON — остаётся встроенная */
+    }
+  }
+  return maps;
+}
+
+const getMap = () => state.maps[state.lang] || LANG_MAPS.ru;
+
+function createEngine() {
+  const s = state.settings;
+  state.analyzer = new HandAnalyzer({
+    swapHandedness: s.swapHands,
+    enterThreshold: s.enterThreshold,
+    exitThreshold: s.exitThreshold,
+  });
+  state.presence = new HandPresenceBuffer({ graceMs: 220 });
+  state.decoder = new ChordDecoder({ holdMs: s.holdMs, mode: s.chordMode });
+  state.tap.setSensitivity(s.tapSensitivity);
+  state.dwell.setDwellMs(s.gridDwellMs);
+  state.grid = buildGrid(s.gridRect, state.lang);
+}
+
+function syncSettingsUI() {
+  const s = state.settings;
+  $('set-hold').value = s.holdMs;
+  $('out-hold').textContent = String(s.holdMs);
+  $('set-chord-mode').value = s.chordMode;
+  $('set-enter').value = s.enterThreshold;
+  $('out-enter').textContent = s.enterThreshold.toFixed(2);
+  $('set-exit').value = s.exitThreshold;
+  $('out-exit').textContent = s.exitThreshold.toFixed(2);
+  $('set-swap').checked = s.swapHands;
+  $('set-skeleton').checked = s.showSkeleton;
+  $('set-dwell').value = s.gridDwellMs;
+  $('out-dwell').textContent = String(s.gridDwellMs);
+  $('set-tap').checked = s.tapEnabled;
+  $('set-tap-sens').value = s.tapSensitivity;
+  $('out-tap').textContent = s.tapSensitivity.toFixed(1);
+  for (const dim of ['x', 'y', 'w', 'h']) $(`set-rect-${dim}`).value = s.gridRect[dim];
+}
+
+function syncRectSliders() {
+  for (const dim of ['x', 'y', 'w', 'h']) $(`set-rect-${dim}`).value = state.settings.gridRect[dim];
+}
+
+// ---------------------------------------------------------------------------
+// режимы и язык
+// ---------------------------------------------------------------------------
+
+function setMode(mode) {
+  if (state.demo) stopDemo();
+  state.mode = mode === 'grid' ? 'grid' : 'chord';
+  state.settings.mode = state.mode;
+  state.decoder.reset();
+  state.dwell.reset();
+  state.tap.reset();
+  state.pendingCode = null;
+  state.chordProgress = 0;
+  state.armed = true;
+  state.hoverCell = null;
+  state.dwellProgress = 0;
+  state.pointer = null;
+  state.pressedCellId = null;
+  panels.setMode(state.mode);
+  if (state.mode === 'grid') state.grid = buildGrid(state.settings.gridRect, state.lang);
+  saveSettings();
+}
+
+function setLang(lang) {
+  state.lang = lang === 'en' ? 'en' : 'ru';
+  state.settings.lang = state.lang;
+  panels.setLang(state.lang);
+  state.grid = buildGrid(state.settings.gridRect, state.lang);
+  state.decoder.reset();
+  saveSettings();
+}
+
+function toggleLang() {
+  setLang(state.lang === 'ru' ? 'en' : 'ru');
+}
+
+// ---------------------------------------------------------------------------
+// всплывающие эффекты и текст
+// ---------------------------------------------------------------------------
+
+function addEffect(label, x, y, kind = 'ok') {
+  state.effects.push({ label, x, y, kind, t: state.now || performance.now() });
+  if (state.effects.length > 16) state.effects.splice(0, state.effects.length - 16);
+}
+
+function fireTokens(tokens, tMs, meta = {}) {
+  const plain = [];
+  let switched = false;
+  for (const token of tokens || []) {
+    if (token === 'lang') {
+      toggleLang();
+      switched = true;
+      continue;
+    }
+    plain.push(token);
+  }
+  const applied = state.text.apply(plain, { now: tMs });
+  if (applied.changed) panels.setText(state.text.text, state.text.stats());
+
+  state.lastTokens = tokens;
+  panels.setLast(
+    tokens,
+    meta.code ? `код ${meta.code}` : meta.source === 'tap' ? 'тап' : meta.source === 'dwell' ? 'задержка' : 'кнопка',
+  );
+  panels.bumpFired();
+
+  const label = (tokens || []).map((t) => tokenLabel(t)).join('');
+  const point = meta.point || { x: 0.5, y: 0.3 };
+  addEffect(label || '…', point.x, point.y, 'ok');
+
+  if (state.recording) recordEvent(tMs, tokens, meta);
+  if (switched) state.grid = buildGrid(state.settings.gridRect, state.lang);
+}
+
+function fireToken(token, tMs, meta = {}) {
+  if (!token) return;
+  fireTokens([token], tMs, meta);
+}
+
+function activateCode(code, tMs) {
+  // Двурукий аккорд нельзя печатать, если вторая рука реально пропала:
+  // иначе он выродится в другую (однорукую) букву. Короткие пропадания
+  // уже сглажены HandPresenceBuffer, здесь ловим долгие.
+  const bits = parseCode(code);
+  if (bits) {
+    const side = (s) => ['thumb', 'index', 'middle', 'ring', 'pinky'].some((f) => bits[s][f]);
+    if ((side('L') && !state.hands.Left) || (side('R') && !state.hands.Right)) {
+      addEffect('нет руки', 0.5, 0.3, 'error');
+      return;
+    }
+  }
+  const tokens = getMap()[code];
+  if (!tokens) {
+    addEffect('нет действия', 0.5, 0.3, 'error');
+    return;
+  }
+  fireTokens(tokens, tMs, { source: 'chord', code, point: { x: 0.5, y: 0.3 } });
+}
+
+// ---------------------------------------------------------------------------
+// обработка кадра: аккорды и сетка
+// ---------------------------------------------------------------------------
+
+function processDetection(result, tMs, aspect) {
+  if (aspect > 0) state.aspect = aspect;
+  state.fpsFrames++;
+  const fpsDt = tMs - state.fpsStart;
+  if (fpsDt >= 900) {
+    state.fps = (state.fpsFrames * 1000) / fpsDt;
+    state.fpsFrames = 0;
+    state.fpsStart = tMs;
+  }
+
+  const analyzed = state.analyzer.analyze(result, tMs, { aspect });
+  const hands = state.presence.update(analyzed.hands, tMs);
+  state.hands = hands;
+  state.now = tMs;
+
+  if (state.mode === 'chord') processChord(hands, tMs);
+  else processGrid(hands, tMs);
+
+  if (state.recording) recordFrame(tMs);
+}
+
+function processChord(hands, tMs) {
+  const bits = bitsFromHands(hands);
+  const res = state.decoder.push(bits, tMs);
+  state.chordCode = codeFromBits(bits);
+  state.pendingCode = res.pending;
+  state.chordProgress = res.progress;
+  state.armed = res.armed;
+  for (const ev of res.events) activateCode(ev.code, ev.tMs);
+}
+
+// Насколько должен быть выпрямлен указательный/средний палец, чтобы
+// считаться «указующим». Иначе лежащая на столе согнутая рука сама
+// наводит курсор и печатает после dwell.
+const POINTER_MIN_EXTENSION = 0.5;
+// Одна и та же клетка не должна срабатывать дважды подряд (tap + dwell).
+const GRID_DEDUPE_MS = 450;
+
+function gridCanFire(cell, tMs) {
+  const last = state.gridLastFire;
+  return !(last && last.cellId === cell.id && tMs - last.t < GRID_DEDUPE_MS);
+}
+
+function processGrid(hands, tMs) {
+  state.pointer = pickPointer(hands);
+  const cell = state.pointer ? hitTest(state.grid, state.pointer) : null;
+  state.hoverCell = cell;
+
+  const dwellRes = state.dwell.update(cell ? cell.id : null, tMs);
+  state.dwellProgress = dwellRes.progress;
+  if (dwellRes.fired && cell && gridCanFire(cell, tMs)) {
+    state.gridLastFire = { cellId: cell.id, t: tMs };
+    fireToken(cell.token, tMs, { source: 'dwell', cell, point: cellCenter(cell) });
+  }
+
+  if (state.settings.tapEnabled) {
+    const taps = state.tap.update(collectTapSamples(hands), tMs);
+    for (const tap of taps) {
+      const hit = hitTest(state.grid, { x: tap.x, y: tap.y });
+      const hand = hands[tap.hand];
+      const pointing = hand ? Math.max(hand.extension.index ?? 0, hand.extension.middle ?? 0) : 0;
+      if (!hit) {
+        addEffect('мимо', tap.x, tap.y, 'error');
+        continue;
+      }
+      if (pointing < POINTER_MIN_EXTENSION) continue;
+      if (!gridCanFire(hit, tMs)) continue;
+      state.gridLastFire = { cellId: hit.id, t: tMs };
+      fireToken(hit.token, tMs, { source: 'tap', cell: hit, point: { x: tap.x, y: tap.y } });
+    }
+  }
+}
+
+function pickPointer(hands) {
+  let best = null;
+  for (const role of ['Left', 'Right']) {
+    const hand = hands[role];
+    if (!hand) continue;
+    let finger = 'index';
+    let score = hand.extension.index ?? 0;
+    if ((hand.extension.middle ?? 0) > score) {
+      finger = 'middle';
+      score = hand.extension.middle;
+    }
+    // Согнутая/лежащая рука не должна управлять курсором.
+    if (score < POINTER_MIN_EXTENSION) continue;
+    if (!best || score > best.score) {
+      const tip = hand.tips[finger];
+      best = { hand: role, finger, score, x: tip.x, y: tip.y };
+    }
+  }
+  return best;
+}
+
+function collectTapSamples(hands) {
+  const out = [];
+  for (const role of ['Left', 'Right']) {
+    const hand = hands[role];
+    if (!hand) continue;
+    for (const finger of ['index', 'middle', 'ring', 'pinky']) {
+      const tip = hand.tips[finger];
+      if (!tip) continue;
+      out.push({ key: `${role}:${finger}`, hand: role, finger, x: tip.x, y: tip.y, scale: hand.handScale });
+    }
+  }
+  return out;
+}
+
+function cellCenter(cell) {
+  return { x: cell.x + cell.w / 2, y: cell.y + cell.h / 2 };
+}
+
+// ---------------------------------------------------------------------------
+// калибровка сетки
+// ---------------------------------------------------------------------------
+
+function calibrateGrid() {
+  if (state.mode !== 'grid') setMode('grid');
+  if (!state.hands.Left && !state.hands.Right) {
+    panels.showBanner('Пока нет рук в кадре', 'Покажите обе руки и нажмите «калибровать сетку» ещё раз — сетка подстроится под их положение.');
+    return;
+  }
+  panels.hideBanner();
+  state.settings.gridRect = fitGridRectFromHands(state.hands);
+  state.grid = buildGrid(state.settings.gridRect, state.lang);
+  syncRectSliders();
+  saveSettings();
+  panels.setLast(state.lastTokens, 'сетка подогнана под руки');
+  addEffect('сетка', 0.5, 0.3, 'ok');
+}
+
+// ---------------------------------------------------------------------------
+// запись данных для обучения
+// ---------------------------------------------------------------------------
+
+function startRecording() {
+  state.recording = { startedAt: Date.now(), events: [], frames: [] };
+  state.lastRecording = null;
+  $('btn-record').classList.add('recording');
+  $('btn-export').disabled = true;
+  panels.setLast(state.lastTokens, 'запись пошла: набери текст, затем нажми «⬇ данные»');
+}
+
+function stopRecording() {
+  if (!state.recording) return;
+  const rec = state.recording;
+  state.recording = null;
+  state.lastRecording = rec;
+  $('btn-record').classList.remove('recording');
+  if (rec.events.length || rec.frames.length) $('btn-export').disabled = false;
+  panels.setLast(state.lastTokens, `запись: ${rec.events.length} событий, ${rec.frames.length} кадров — можно скачать`);
+}
+
+function recordEvent(tMs, tokens, meta) {
+  if (!state.recording) return;
+  state.recording.events.push({
+    t: Math.round(tMs),
+    tokens: tokens || [],
+    code: meta?.code || null,
+    source: meta?.source || 'button',
+  });
+}
+
+function recordFrame(tMs) {
+  const rec = state.recording;
+  if (!rec || rec.frames.length >= 40000) return;
+  const round = (v) => Math.round(v * 100) / 100;
+  const ext = (hand) => {
+    if (!hand) return null;
+    const out = {};
+    for (const f of ['thumb', 'index', 'middle', 'ring', 'pinky']) out[f] = round(hand.extension[f]);
+    return out;
+  };
+  rec.frames.push({
+    t: Math.round(tMs),
+    l: ext(state.hands.Left),
+    r: ext(state.hands.Right),
+    code: state.mode === 'chord' ? state.chordCode : null,
+    hover: state.hoverCell ? state.hoverCell.id : null,
+  });
+}
+
+function toggleRecording() {
+  if (state.recording) stopRecording();
+  else startRecording();
+}
+
+function downloadRecording() {
+  const rec = state.recording || state.lastRecording;
+  if (!rec) return;
+  const meta = {
+    type: 'meta',
+    app: 'TableType',
+    version: 1,
+    created: new Date().toISOString(),
+    lang: state.lang,
+    mode: state.mode,
+    settings: state.settings,
+    map: getMap(),
+  };
+  const lines = [JSON.stringify(meta)];
+  for (const ev of rec.events) lines.push(JSON.stringify({ type: 'event', ...ev }));
+  for (const frame of rec.frames) lines.push(JSON.stringify({ type: 'frame', ...frame }));
+  const blob = new Blob([lines.join('\n')], { type: 'application/x-ndjson' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `tabletype-recording-${Date.now()}.jsonl`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 6000);
+}
+
+// ---------------------------------------------------------------------------
+// демо без камеры
+// ---------------------------------------------------------------------------
+
+function demoText() {
+  return state.lang === 'en' ? 'hello' : 'привет';
+}
+
+function startDemo() {
+  state.demo = true;
+  state.demoFrames = demoFrames({ lang: state.lang, text: demoText(), fps: 30 });
+  state.demoIdx = 0;
+  state.demoStart = performance.now();
+  state.demoDoneAt = 0;
+  state.hands = { Left: null, Right: null };
+  state.analyzer.reset();
+  state.presence.reset();
+  state.decoder.reset();
+  state.tap.reset();
+  state.pendingCode = null;
+  state.chordProgress = 0;
+  state.armed = true;
+  state.effects = [];
+  state.text.setText('');
+  panels.setText('', state.text.stats());
+  panels.setFiredCount(0);
+  if (state.mode !== 'chord') setMode('chord');
+  panels.setDemo(true);
+  panels.hideStageHint();
+  $('btn-demo').textContent = '■ остановить демо';
+  panels.setLast([], `демо: синтетические руки печатают «${demoText()}»`);
+}
+
+function stepDemo(now) {
+  const elapsed = now - state.demoStart;
+  while (state.demoIdx < state.demoFrames.length && state.demoFrames[state.demoIdx].t <= elapsed) {
+    const frame = state.demoFrames[state.demoIdx++];
+    processDetection(frame.result, state.demoStart + frame.t, 16 / 9);
+  }
+  if (state.demoIdx >= state.demoFrames.length) {
+    if (!state.demoDoneAt) state.demoDoneAt = now;
+    if (now - state.demoDoneAt > 900) stopDemo();
+  }
+}
+
+function stopDemo() {
+  if (!state.demo) return;
+  state.demo = false;
+  state.demoFrames = [];
+  state.demoIdx = 0;
+  state.demoDoneAt = 0;
+  panels.setDemo(false);
+  $('btn-demo').textContent = '▶ демо без камеры';
+  state.hands = { Left: null, Right: null };
+  state.analyzer.reset();
+  state.presence.reset();
+  state.decoder.reset();
+  state.tap.reset();
+  state.pendingCode = null;
+  state.chordProgress = 0;
+  state.pointer = null;
+  panels.setHands(null, NEUTRAL_CODE);
+  if (state.text.text) panels.setLast([], `демо завершено: «${state.text.text}»`);
+}
+
+/**
+ * Отладочный прогон реальной фотографии через MediaPipe (IMAGE-режим).
+ * Нужен для проверки на живых руках без камеры: headless-браузер умеет
+ * читать картинку, а не только фейковое видео.
+ */
+async function detectImage(url) {
+  const wasmBase = new URL('./vendor/mediapipe/wasm', import.meta.url).href;
+  const modelPath = new URL('./vendor/models/hand_landmarker.task', import.meta.url).href;
+  const fileset = await FilesetResolver.forVisionTasks(wasmBase);
+  const lm = await HandLandmarker.createFromOptions(fileset, {
+    baseOptions: { modelAssetPath: modelPath, delegate: 'CPU' },
+    runningMode: 'IMAGE',
+    numHands: 2,
+  });
+  const img = new Image();
+  img.src = new URL(url, location.origin).href;
+  await img.decode();
+  const result = lm.detect(img);
+  lm.close();
+
+  const analyzer = new HandAnalyzer({
+    swapHandedness: state.settings.swapHands,
+    enterThreshold: state.settings.enterThreshold,
+    exitThreshold: state.settings.exitThreshold,
+  });
+  // Прогоняем 3 раза: сглаживатель и гистерезис должны стабилизироваться.
+  let out = null;
+  for (let i = 0; i < 3; i++) out = analyzer.analyze(result, 1000 + i * 33, { aspect: img.naturalWidth / img.naturalHeight });
+  const hex = (v) => Math.round(v * 100) / 100;
+  const serialize = (hand) =>
+    hand && {
+      role: hand.role,
+      rawLabel: hand.rawLabel,
+      score: hex(hand.score),
+      handScale: hex(hand.handScale),
+      palm: { x: hex(hand.palm.x), y: hex(hand.palm.y) },
+      extension: Object.fromEntries(Object.entries(hand.extension).map(([f, v]) => [f, hex(v)])),
+      extended: { ...hand.extended },
+    };
+  return {
+    imageSize: [img.naturalWidth, img.naturalHeight],
+    rawLabels: (result.handedness || []).map((h) => h[0]?.categoryName),
+    left: serialize(out.hands.Left),
+    right: serialize(out.hands.Right),
+  };
+}
+
+/** Синхронный прогон демо — для автотестов и скриншотов без rAF. */
+function runDemoInstant(text = demoText(), lang = state.lang) {
+  const frames = demoFrames({ lang, text, fps: 30 });
+  state.analyzer.reset();
+  state.presence.reset();
+  state.decoder.reset();
+  state.tap.reset();
+  state.text.setText('');
+  for (const frame of frames) processDetection(frame.result, frame.t, 16 / 9);
+  panels.setText(state.text.text, state.text.stats());
+  return state.text.text;
+}
+
+// ---------------------------------------------------------------------------
+// камера и модель
+// ---------------------------------------------------------------------------
+
+function onVideoReady() {
+  const w = video.videoWidth || 1280;
+  const h = video.videoHeight || 720;
+  state.aspect = w / h;
+  stage.style.aspectRatio = `${w} / ${h}`;
+  syncCanvas(overlay, state.aspect);
+  panels.hideStageHint();
+}
+
+async function initCamera() {
+  panels.setCamera('loading');
+  if (!navigator.mediaDevices?.getUserMedia) {
+    panels.setCamera('error');
+    panels.showBanner(
+      'Браузер не даёт доступ к камере',
+      'Откройте страницу по адресу http://127.0.0.1:8765/app/ (localhost считается безопасным). Файл file:// камеру не пустит.',
+    );
+    return;
+  }
+  try {
+    mediaStream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: {
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 30, max: 60 },
+        facingMode: 'user',
+      },
+    });
+    video.srcObject = mediaStream;
+    await video.play();
+    if (video.videoWidth) onVideoReady();
+    else await new Promise((resolve) => video.addEventListener('loadedmetadata', () => { onVideoReady(); resolve(); }, { once: true }));
+    cameraReady = true;
+    panels.setCamera('ok');
+    panels.setFootStatus(landmarker ? 'камера и модель готовы' : 'камера готова, модель загружается…');
+  } catch (err) {
+    console.error('[TableType] camera error', err);
+    const denied = ['NotAllowedError', 'SecurityError', 'PermissionDeniedError'].includes(err?.name);
+    panels.setCamera(denied ? 'denied' : 'error');
+    panels.showBanner(
+      denied ? 'Доступ к камере запрещён' : 'Не удалось открыть камеру',
+      denied
+        ? 'Разрешите камеру: иконка замка в адресной строке → «Камера» → «Разрешить», затем нажмите на это сообщение, чтобы попробовать снова.'
+        : String(err?.message || err),
+    );
+    panels.showStageHint('Камера недоступна', 'Можно посмотреть демо без камеры — кнопка под видео.');
+  }
+}
+
+async function initModel() {
+  panels.setModel('loading');
+  panels.setFootStatus('загрузка MediaPipe Hands…');
+  try {
+    const wasmBase = new URL('./vendor/mediapipe/wasm', import.meta.url).href;
+    const modelPath = new URL('./vendor/models/hand_landmarker.task', import.meta.url).href;
+    const fileset = await FilesetResolver.forVisionTasks(wasmBase);
+    const base = { modelAssetPath: modelPath, delegate: 'GPU' };
+    const options = {
+      baseOptions: base,
+      runningMode: 'VIDEO',
+      numHands: 2,
+      minHandDetectionConfidence: 0.5,
+      minHandPresenceConfidence: 0.5,
+      minTrackingConfidence: 0.5,
+    };
+    try {
+      landmarker = await HandLandmarker.createFromOptions(fileset, options);
+    } catch (gpuErr) {
+      console.warn('[TableType] GPU delegate недоступен, пробуем CPU', gpuErr);
+      landmarker = await HandLandmarker.createFromOptions(fileset, {
+        ...options,
+        baseOptions: { ...base, delegate: 'CPU' },
+      });
+    }
+    panels.setModel('ok');
+    panels.setFootStatus(cameraReady ? 'камера и модель готовы' : 'модель готова, ждём камеру');
+  } catch (err) {
+    console.error('[TableType] model error', err);
+    panels.setModel('error');
+    panels.showBanner(
+      'Не удалось загрузить MediaPipe Hands',
+      'Проверьте, что папка app/vendor/ на месте и страница открыта через локальный сервер. ' + String(err?.message || err),
+    );
+    panels.setFootStatus('модель не загрузилась');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// главный цикл
+// ---------------------------------------------------------------------------
+
+function loop(now) {
+  rafId = requestAnimationFrame(loop);
+  state.now = now;
+  if (state.demo) {
+    stepDemo(now);
+  } else if (cameraReady && landmarker && video.readyState >= 2) {
+    // Ограничиваем обработку ~30 к/с: MediaPipe на CPU иначе занимает
+    // весь главный поток и интерфейс начинает дёргаться.
+    if (video.currentTime !== state.lastVideoTime && now - state.lastDetectAt >= 33) {
+      state.lastVideoTime = video.currentTime;
+      state.lastDetectAt = now;
+      let result = null;
+      try {
+        result = landmarker.detectForVideo(video, now);
+      } catch (err) {
+        console.warn('[TableType] detect error', err);
+      }
+      if (result) processDetection(result, now, video.videoWidth / video.videoHeight || 16 / 9);
+    }
+  }
+  draw(now);
+  updatePanels(now);
+}
+
+function draw(now) {
+  syncCanvas(overlay, state.aspect);
+  drawOverlay(overlay, {
+    mode: state.mode,
+    hands: state.hands,
+    grid: state.grid,
+    hoverCellId: state.hoverCell ? state.hoverCell.id : null,
+    dwellProgress: state.dwellProgress,
+    pressedCellId: state.pressedCellId,
+    pressedAt: state.pressedAt,
+    code: state.chordCode,
+    pendingCode: state.pendingCode,
+    progress: state.chordProgress,
+    armed: state.armed,
+    lastTokens: state.lastTokens,
+    pointer: state.pointer,
+    effects: state.effects,
+    showSkeleton: state.settings.showSkeleton,
+    now,
+  });
+  state.effects = state.effects.filter((e) => now - e.t < 950);
+}
+
+function updatePanels(now) {
+  if (now - state.lastPanelAt < 100) return;
+  state.lastPanelAt = now;
+  panels.setFps(state.fps);
+  const code = codeFromBits(bitsFromHands(state.hands));
+  state.chordCode = code;
+  panels.setHands(state.hands, code);
+  checkHandOrder();
+}
+
+/**
+ * Проверка: в зеркальном кадре левая рука должна быть левее правой.
+ * Если MediaPipe отдал метки наоборот — подсказываем включить «поменять руки».
+ */
+function checkHandOrder() {
+  if (state.swapWarningShown) return;
+  const { Left, Right } = state.hands;
+  if (!Left || !Right) return;
+  if (Left.palm.x > Right.palm.x + 0.08) {
+    state.swapWarningShown = true;
+    panels.showBanner(
+      'Похоже, руки перепутаны',
+      'Аккорды левой руки срабатывают на правую. Нажмите кнопку «Л↔П» на панели под видео (или «Настройки» → «Поменять руки»).',
+    );
+    panels.setLast(state.lastTokens, 'если Л/П перепутаны — «Настройки → Поменять руки»');
+  }
+}
+
+// ---------------------------------------------------------------------------
+// модальные окна
+// ---------------------------------------------------------------------------
+
+let lastFocused = null;
+
+function openModal(modal) {
+  lastFocused = document.activeElement;
+  modal.hidden = false;
+}
+
+function closeModal(modal) {
+  modal.hidden = true;
+  if (lastFocused && typeof lastFocused.focus === 'function') lastFocused.focus();
+}
+
+function renderCheat() {
+  const map = getMap();
+  $('cheat-count').textContent = `· ${Object.keys(map).length} аккордов · ${state.lang.toUpperCase()}`;
+  renderCheatSheet($('cheat-content'), map);
+  document.querySelectorAll('#cheat-lang button').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.lang === state.lang);
+  });
+}
+
+function openCheat() {
+  renderCheat();
+  openModal($('modal-cheat'));
+}
+
+function setMapStatus(text, cls) {
+  const el = $('map-status');
+  el.textContent = text;
+  el.className = cls || '';
+}
+
+function openSettings() {
+  syncSettingsUI();
+  $('map-json').value = JSON.stringify(getMap(), null, 2);
+  setMapStatus('', '');
+  openModal($('modal-settings'));
+}
+
+// ---------------------------------------------------------------------------
+// обработчики UI
+// ---------------------------------------------------------------------------
+
+function bindRange(id, outId, { key, apply, fmt = String }) {
+  const input = $(id);
+  const out = outId ? $(outId) : null;
+  const update = () => {
+    const value = parseFloat(input.value);
+    state.settings[key] = value;
+    if (out) out.textContent = fmt(value);
+    apply(value);
+    saveSettings();
+  };
+  input.addEventListener('input', update);
+}
+
+function bindUI() {
+  document.querySelectorAll('#mode-switch button').forEach((btn) => {
+    btn.addEventListener('click', () => setMode(btn.dataset.mode));
+  });
+  document.querySelectorAll('#cheat-lang button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setLang(btn.dataset.lang);
+      renderCheat();
+    });
+  });
+
+  $('btn-demo').addEventListener('click', () => (state.demo ? stopDemo() : startDemo()));
+  $('btn-calibrate').addEventListener('click', calibrateGrid);
+  $('btn-swap').addEventListener('click', () => {
+    state.settings.swapHands = !state.settings.swapHands;
+    state.analyzer.opts.swapHandedness = state.settings.swapHands;
+    state.analyzer.reset();
+    state.presence.reset();
+    state.decoder.reset();
+    state.swapWarningShown = false;
+    $('set-swap').checked = state.settings.swapHands;
+    panels.hideBanner();
+    saveSettings();
+    panels.setLast(state.lastTokens, 'руки поменялись местами — проверьте аккорд «е» (указательный левой)');
+  });
+  $('btn-record').addEventListener('click', toggleRecording);
+  $('btn-export').addEventListener('click', downloadRecording);
+  $('btn-cheat').addEventListener('click', openCheat);
+  $('btn-settings').addEventListener('click', openSettings);
+  $('btn-lang').addEventListener('click', toggleLang);
+  $('btn-fit-grid').addEventListener('click', calibrateGrid);
+  $('btn-cheat-print').addEventListener('click', () => window.print());
+
+  document.querySelectorAll('.key-row .key[data-token]').forEach((btn) => {
+    btn.addEventListener('click', () => fireToken(btn.dataset.token, performance.now()));
+  });
+  // Если пользователь правит текст руками/мышью — движок должен это видеть,
+  // иначе следующая буква затрёт правку.
+  $('out').addEventListener('input', () => state.text.setText($('out').value));
+
+  document.querySelectorAll('.modal').forEach((modal) => {
+    modal.querySelectorAll('[data-close]').forEach((el) => el.addEventListener('click', () => closeModal(modal)));
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      document.querySelectorAll('.modal:not([hidden])').forEach((modal) => closeModal(modal));
+    }
+  });
+
+  // Клик по баннеру ошибки камеры — попытка открыть камеру ещё раз
+  // (например, пользователь только что разрешил доступ в настройках).
+  $('banner').addEventListener('click', () => {
+    if (!cameraReady) {
+      panels.hideBanner();
+      initCamera();
+    }
+  });
+
+  bindRange('set-hold', 'out-hold', {
+    key: 'holdMs',
+    fmt: (v) => String(Math.round(v)),
+    apply: (v) => state.decoder.setOptions({ holdMs: v }),
+  });
+  bindRange('set-enter', 'out-enter', {
+    key: 'enterThreshold',
+    fmt: (v) => v.toFixed(2),
+    apply: (v) => {
+      state.analyzer.opts.enterThreshold = v;
+    },
+  });
+  bindRange('set-exit', 'out-exit', {
+    key: 'exitThreshold',
+    fmt: (v) => v.toFixed(2),
+    apply: (v) => {
+      state.analyzer.opts.exitThreshold = v;
+    },
+  });
+  bindRange('set-dwell', 'out-dwell', {
+    key: 'gridDwellMs',
+    fmt: (v) => String(Math.round(v)),
+    apply: (v) => state.dwell.setDwellMs(v),
+  });
+  bindRange('set-tap-sens', 'out-tap', {
+    key: 'tapSensitivity',
+    fmt: (v) => v.toFixed(1),
+    apply: (v) => state.tap.setSensitivity(v),
+  });
+
+  $('set-chord-mode').addEventListener('change', (event) => {
+    state.settings.chordMode = event.target.value;
+    state.decoder.setOptions({ mode: state.settings.chordMode });
+    state.decoder.reset();
+    saveSettings();
+  });
+  $('set-swap').addEventListener('change', (event) => {
+    state.settings.swapHands = event.target.checked;
+    state.analyzer.opts.swapHandedness = state.settings.swapHands;
+    state.analyzer.reset();
+    state.presence.reset();
+    state.decoder.reset();
+    saveSettings();
+  });
+  $('set-skeleton').addEventListener('change', (event) => {
+    state.settings.showSkeleton = event.target.checked;
+    saveSettings();
+  });
+  $('set-tap').addEventListener('change', (event) => {
+    state.settings.tapEnabled = event.target.checked;
+    saveSettings();
+  });
+
+  for (const dim of ['x', 'y', 'w', 'h']) {
+    $(`set-rect-${dim}`).addEventListener('input', (event) => {
+      state.settings.gridRect[dim] = parseFloat(event.target.value);
+      state.grid = buildGrid(state.settings.gridRect, state.lang);
+      saveSettings();
+    });
+  }
+
+  $('btn-map-apply').addEventListener('click', () => {
+    let obj;
+    try {
+      obj = JSON.parse($('map-json').value);
+    } catch (err) {
+      setMapStatus('Ошибка JSON: ' + err.message, 'err');
+      return;
+    }
+    const result = validateMap(obj);
+    if (!result.ok) {
+      setMapStatus(result.errors.slice(0, 4).join('; '), 'err');
+      return;
+    }
+    state.maps[state.lang] = obj;
+    try {
+      localStorage.setItem(`tabletype.map.${state.lang}`, JSON.stringify(obj));
+    } catch {
+      /* ignore */
+    }
+    setMapStatus(`Сохранено для ${state.lang.toUpperCase()}: ${Object.keys(obj).length} аккордов`, 'ok');
+    renderCheat();
+  });
+
+  $('btn-map-reset').addEventListener('click', () => {
+    state.maps[state.lang] = LANG_MAPS[state.lang];
+    try {
+      localStorage.removeItem(`tabletype.map.${state.lang}`);
+    } catch {
+      /* ignore */
+    }
+    $('map-json').value = JSON.stringify(getMap(), null, 2);
+    setMapStatus('Возвращена встроенная раскладка', 'ok');
+    renderCheat();
+  });
+
+  $('btn-settings-reset').addEventListener('click', () => {
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem('tabletype.map.ru');
+      localStorage.removeItem('tabletype.map.en');
+    } catch {
+      /* ignore */
+    }
+    location.reload();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// старт
+// ---------------------------------------------------------------------------
+
+function init() {
+  state.settings = loadSettings();
+  state.maps = loadMaps();
+  state.mode = state.settings.mode;
+  state.lang = state.settings.lang;
+  createEngine();
+
+  state.text.setText('');
+  panels.setMode(state.mode);
+  panels.setLang(state.lang);
+  panels.setHands(null, NEUTRAL_CODE);
+  panels.setText('', state.text.stats());
+  panels.setLast([], 'Старт: выпрями указательный палец левой руки — это «е». Все аккорды — в «шпаргалке».');
+  syncSettingsUI();
+  bindUI();
+
+  if (state.mode === 'grid') panels.setMode('grid');
+
+  startLoop();
+  initCamera();
+  initModel();
+
+  // Отладочный API для автотестов (headless-проверка UI).
+  window.__tabletype = {
+    state,
+    panels,
+    getMap,
+    getMaps: () => state.maps,
+    setMode,
+    setLang,
+    processDetection,
+    runDemoInstant,
+    detectImage,
+    startDemo,
+    stopDemo,
+    demoFrames,
+    fireToken,
+    downloadRecording,
+    getText: () => state.text.text,
+  };
+}
+
+function startLoop() {
+  cancelAnimationFrame(rafId);
+  state.lastVideoTime = -1;
+  rafId = requestAnimationFrame(loop);
+}
+
+function releaseResources() {
+  try {
+    mediaStream?.getTracks().forEach((track) => track.stop());
+    mediaStream = null;
+  } catch {
+    /* ignore */
+  }
+  try {
+    landmarker?.close?.();
+    landmarker = null;
+  } catch {
+    /* ignore */
+  }
+  cameraReady = false;
+}
+
+window.addEventListener('pagehide', releaseResources);
+
+init();

@@ -1,0 +1,343 @@
+/**
+ * Отрисовка оверлея на canvas: скелет рук, биты пальцев, сетка клавиш,
+ * индикатор аккорда и всплывающие эффекты нажатий.
+ *
+ * Координаты внутри — нормализованные ЗЕРКАЛЬНЫЕ (как на экране):
+ * x=0 — левый край для пользователя. Поэтому canvas не зеркалится CSS,
+ * а video зеркалится: оверлей рисуется поверх в тех же координатах.
+ */
+
+import { HAND_EDGES } from '../engine/geometry.js';
+
+const COLORS = {
+  left: '#38bdf8',
+  right: '#fb923c',
+  accent: '#22d3ee',
+  accentSoft: 'rgba(34, 211, 238, 0.22)',
+  card: 'rgba(3, 8, 16, 0.78)',
+  cardBorder: 'rgba(34, 211, 238, 0.35)',
+  gridFill: 'rgba(13, 23, 38, 0.55)',
+  gridBorder: 'rgba(148, 163, 184, 0.32)',
+  gridSystem: 'rgba(34, 211, 238, 0.07)',
+  gridHover: 'rgba(34, 211, 238, 0.24)',
+  text: '#e8f0fa',
+  muted: 'rgba(232, 240, 250, 0.55)',
+};
+
+const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+const MONO = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
+const ROLES = ['Left', 'Right'];
+const BIT_LABELS = ['большой', 'указательный', 'средний', 'безымянный', 'мизинец'];
+
+export function syncCanvas(canvas, aspect = 16 / 9) {
+  const w = 1280;
+  const h = Math.max(360, Math.round(w / Math.max(0.3, aspect)));
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
+  }
+  return { w, h };
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+function parseBits(code) {
+  const m = /^L:([01]{5})\|R:([01]{5})$/.exec(String(code || ''));
+  if (!m) return { L: '00000', R: '00000' };
+  return { L: m[1], R: m[2] };
+}
+
+function drawGrid(ctx, s, w, h) {
+  const { grid } = s;
+  if (!grid) return;
+  const k = w / 1280;
+  for (const cell of grid.cells) {
+    const x = cell.x * w;
+    const y = cell.y * h;
+    const cw = cell.w * w;
+    const ch = cell.h * h;
+    const isHover = s.hoverCellId === cell.id;
+    const pressAge = s.pressedCellId === cell.id ? s.now - (s.pressedAt || 0) : Infinity;
+    const isPressed = pressAge < 240;
+
+    ctx.save();
+    roundRect(ctx, x + 1, y + 1, cw - 2, ch - 2, 8 * k);
+    if (isPressed) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+    } else if (isHover) {
+      ctx.fillStyle = COLORS.gridHover;
+    } else {
+      ctx.fillStyle = cell.system ? COLORS.gridSystem : COLORS.gridFill;
+    }
+    ctx.fill();
+    ctx.lineWidth = isHover ? 2.2 * k : 1 * k;
+    ctx.strokeStyle = isHover ? COLORS.accent : COLORS.gridBorder;
+    ctx.stroke();
+
+    if (cell.token) {
+      const big = cell.label.length <= 2;
+      const fontSize = big
+        ? Math.min(cw * 0.42, ch * 0.46, 34 * k)
+        : Math.min(cw * 0.24, ch * 0.3, 17 * k);
+      ctx.fillStyle = isPressed ? '#04121c' : cell.system ? COLORS.accent : COLORS.text;
+      ctx.font = `${big ? 600 : 500} ${Math.max(9, fontSize)}px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(cell.label, x + cw / 2, y + ch / 2 + (big ? 1 : 0));
+
+      if (big && cell.system) {
+        ctx.font = `500 ${Math.max(7, 8.5 * k)}px ${FONT}`;
+        ctx.fillStyle = isPressed ? 'rgba(4, 18, 28, 0.7)' : 'rgba(34, 211, 238, 0.55)';
+        const desc = cell.token === 'space' ? 'пробел' : cell.token === 'backspace' ? 'удалить' : cell.token === 'enter' ? 'ввод' : cell.token === 'lang' ? 'язык' : '';
+        if (desc) ctx.fillText(desc, x + cw / 2, y + ch - 12 * k);
+      }
+    }
+
+    // Прогресс наведения (dwell): полоска внизу клетки.
+    if (isHover && s.dwellProgress > 0.02) {
+      ctx.fillStyle = COLORS.accent;
+      const bw = (cw - 8 * k) * Math.min(1, s.dwellProgress);
+      roundRect(ctx, x + 4 * k, y + ch - 5 * k, bw, 2.6 * k, 2 * k);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
+function drawHand(ctx, hand, showSkeleton, { w, h, k }) {
+  const color = hand.role === 'Left' ? COLORS.left : COLORS.right;
+  const pts = hand.displayLandmarks.map((p) => [p.x * w, p.y * h]);
+  if (!pts.length) return;
+
+  if (showSkeleton) {
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = Math.max(1.4, 2 * k);
+    ctx.lineCap = 'round';
+    for (const [a, b] of HAND_EDGES) {
+      if (!pts[a] || !pts[b]) continue;
+      ctx.beginPath();
+      ctx.moveTo(pts[a][0], pts[a][1]);
+      ctx.lineTo(pts[b][0], pts[b][1]);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 0.95;
+    for (let i = 0; i < pts.length; i++) {
+      ctx.beginPath();
+      ctx.arc(pts[i][0], pts[i][1], Math.max(1.6, 2.4 * k), 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.globalAlpha = 0.55;
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Кончики пальцев: заполнены = палец выпрямлен (бит 1).
+  const tips = ['thumb', 'index', 'middle', 'ring', 'pinky'].map((f) => ({
+    f,
+    p: hand.tips[f],
+    on: hand.extended[f],
+  }));
+  for (const { f, p, on } of tips) {
+    if (!p) continue;
+    const x = p.x * w;
+    const y = p.y * h;
+    ctx.save();
+    if (on) {
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 12 * k;
+      ctx.fillStyle = color;
+    } else {
+      ctx.fillStyle = 'rgba(3, 8, 16, 0.55)';
+      ctx.strokeStyle = color;
+      ctx.lineWidth = Math.max(1.2, 1.6 * k);
+    }
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(3.5, 5.2 * k), 0, Math.PI * 2);
+    if (on) ctx.fill();
+    else ctx.stroke();
+    ctx.restore();
+  }
+
+  // Подпись у запястья.
+  const wrist = pts[0];
+  if (wrist) {
+    const label = hand.role === 'Left' ? 'Л' : 'П';
+    const badgeR = Math.max(9, 12 * k);
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(wrist[0], wrist[1] + badgeR * 1.1, badgeR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#04121c';
+    ctx.font = `800 ${Math.max(9, 12 * k)}px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, wrist[0], wrist[1] + badgeR * 1.1 + 0.5);
+    ctx.restore();
+  }
+}
+
+function drawChordCard(ctx, s, w, h, k) {
+  const code = s.pendingCode || s.code || 'L:00000|R:00000';
+  const bits = parseBits(code);
+  const cardW = Math.min(500 * k, w * 0.46);
+  const cardH = 104 * k;
+  const x = (w - cardW) / 2;
+  const y = 16 * k;
+
+  ctx.save();
+  roundRect(ctx, x, y, cardW, cardH, 14 * k);
+  ctx.fillStyle = COLORS.card;
+  ctx.fill();
+  ctx.lineWidth = 1.2 * k;
+  ctx.strokeStyle = s.pendingCode ? COLORS.accent : COLORS.cardBorder;
+  ctx.stroke();
+
+  const rows = [
+    { role: 'Left', digits: bits.L, color: COLORS.left, label: 'Л' },
+    { role: 'Right', digits: bits.R, color: COLORS.right, label: 'П' },
+  ];
+  const startX = x + 24 * k;
+  const dotStart = x + 58 * k;
+  const gap = (cardW - 110 * k) / 5;
+
+  ctx.font = `700 ${Math.max(10, 12 * k)}px ${MONO}`;
+  ctx.textBaseline = 'middle';
+  rows.forEach((row, ri) => {
+    const ry = y + 34 * k + ri * 36 * k;
+    ctx.fillStyle = row.color;
+    ctx.textAlign = 'left';
+    ctx.fillText(row.label, startX, ry);
+
+    for (let i = 0; i < 5; i++) {
+      const cx = dotStart + gap * i + gap / 2;
+      const on = row.digits[i] === '1';
+      ctx.beginPath();
+      ctx.arc(cx, ry, 7.5 * k, 0, Math.PI * 2);
+      if (on) {
+        ctx.fillStyle = row.color;
+        ctx.shadowColor = row.color;
+        ctx.shadowBlur = 10 * k;
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      } else {
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+        ctx.lineWidth = 1.2 * k;
+        ctx.stroke();
+      }
+      if (on) {
+        ctx.fillStyle = '#04121c';
+        ctx.font = `800 ${Math.max(7, 9 * k)}px ${FONT}`;
+        ctx.textAlign = 'center';
+        ctx.fillText(row.label === 'Л' ? 'Л' : 'П', cx, ry + 0.5);
+      }
+    }
+  });
+
+  // Код справа.
+  ctx.font = `500 ${Math.max(8, 10 * k)}px ${MONO}`;
+  ctx.fillStyle = COLORS.muted;
+  ctx.textAlign = 'right';
+  ctx.fillText(code, x + cardW - 14 * k, y + 14 * k);
+
+  // Строка состояния + прогресс удержания.
+  ctx.textAlign = 'left';
+  ctx.font = `500 ${Math.max(8, 10 * k)}px ${FONT}`;
+  if (s.pendingCode) {
+    ctx.fillStyle = COLORS.accent;
+    ctx.fillText('печатаю…', startX, y + cardH - 13 * k);
+  } else if (!s.armed) {
+    ctx.fillStyle = COLORS.muted;
+    ctx.fillText('отдых: согни все пальцы', startX, y + cardH - 13 * k);
+  }
+
+  const barY = y + cardH - 6 * k;
+  ctx.fillStyle = 'rgba(148, 163, 184, 0.18)';
+  roundRect(ctx, x + 10 * k, barY, cardW - 20 * k, 3 * k, 2 * k);
+  ctx.fill();
+  if (s.progress > 0 && s.pendingCode) {
+    ctx.fillStyle = COLORS.accent;
+    roundRect(ctx, x + 10 * k, barY, (cardW - 20 * k) * Math.min(1, s.progress), 3 * k, 2 * k);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawPointer(ctx, s, w, h, k) {
+  if (!s.pointer) return;
+  const x = s.pointer.x * w;
+  const y = s.pointer.y * h;
+  ctx.save();
+  ctx.strokeStyle = COLORS.accent;
+  ctx.lineWidth = 2 * k;
+  ctx.globalAlpha = 0.9;
+  ctx.beginPath();
+  ctx.arc(x, y, 18 * k, 0, Math.PI * 2);
+  ctx.stroke();
+  if (s.dwellProgress > 0) {
+    ctx.beginPath();
+    ctx.arc(x, y, 18 * k, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.min(1, s.dwellProgress));
+    ctx.strokeStyle = COLORS.accent;
+    ctx.lineWidth = 4 * k;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawEffects(ctx, s, w, h, k) {
+  for (const e of s.effects || []) {
+    const age = s.now - e.t;
+    if (age < 0 || age > 900) continue;
+    const p = Math.min(1, age / 900);
+    const x = e.x * w;
+    const y = e.y * h;
+    const alpha = 1 - p;
+    const color = e.kind === 'error' ? '#f87171' : COLORS.accent;
+    ctx.save();
+    ctx.globalAlpha = alpha * 0.85;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2 * k;
+    ctx.beginPath();
+    ctx.arc(x, y, (12 + p * 46) * k, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = color;
+    ctx.font = `700 ${Math.max(13, (e.kind === 'error' ? 15 : 22) * k)}px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(e.label, x, y - (16 + p * 28) * k);
+    ctx.restore();
+  }
+}
+
+/**
+ * Главная функция отрисовки. Вызывается каждый кадр.
+ */
+export function drawOverlay(canvas, s) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const { w, h } = { w: canvas.width, h: canvas.height };
+  const k = w / 1280;
+  ctx.clearRect(0, 0, w, h);
+
+  if (s.mode === 'grid') drawGrid(ctx, s, w, h);
+  for (const role of ROLES) {
+    const hand = s.hands?.[role];
+    if (hand) drawHand(ctx, hand, s.showSkeleton, { w, h, k });
+  }
+  if (s.mode === 'grid') drawPointer(ctx, s, w, h, k);
+  else drawChordCard(ctx, s, w, h, k);
+  drawEffects(ctx, s, w, h, k);
+}

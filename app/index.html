@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>TableType — клавиатура без клавиатуры</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2322d3ee'/%3E%3Ctext x='32' y='44' font-size='34' text-anchor='middle'%3E%E2%8C%A8%3C/text%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark">⌨</div>
+          <div class="brand-text">
+            <h1>TableType</h1>
+            <p>руки на столе — текст на экране</p>
+          </div>
+        </div>
+        <div class="chips" id="chips">
+          <span class="chip" id="chip-camera" data-state="loading"><i class="dot"></i><span class="chip-text">камера…</span></span>
+          <span class="chip" id="chip-model" data-state="loading"><i class="dot"></i><span class="chip-text">модель…</span></span>
+          <span class="chip" id="chip-hands" data-state="idle"><i class="dot"></i><span class="chip-text">руки: —</span></span>
+          <span class="chip chip-mono" id="chip-fps">— FPS</span>
+          <span class="chip chip-mode" id="chip-mode">АККОРДЫ</span>
+        </div>
+      </header>
+
+      <main class="layout">
+        <section class="stage-col">
+          <div class="stage" id="stage">
+            <video id="video" playsinline muted autoplay></video>
+            <canvas id="overlay"></canvas>
+            <div class="stage-hint" id="stage-hint">
+              <div class="hint-card">
+                <b>Покажите обе руки в кадр</b>
+                <span>ладонями к камере, пальцы — на столе</span>
+              </div>
+            </div>
+            <div class="demo-badge" id="demo-badge" hidden>ДЕМО БЕЗ КАМЕРЫ</div>
+            <div class="banner" id="banner" hidden>
+              <b id="banner-title">Ошибка</b>
+              <p id="banner-text"></p>
+            </div>
+          </div>
+          <div class="toolbar">
+            <div class="segmented" id="mode-switch">
+              <button type="button" data-mode="chord" class="active">Аккорды</button>
+              <button type="button" data-mode="grid">Сетка</button>
+            </div>
+            <button type="button" class="btn btn-accent" id="btn-demo">▶ демо без камеры</button>
+            <button type="button" class="btn" id="btn-calibrate">калибровать сетку</button>
+            <button type="button" class="btn" id="btn-swap" title="Поменять руки (если Л и П перепутаны)">Л↔П</button>
+            <button type="button" class="btn" id="btn-record"><span class="rec-dot"></span>запись</button>
+            <button type="button" class="btn" id="btn-export" disabled>⬇ данные</button>
+            <button type="button" class="btn" id="btn-cheat">шпаргалка</button>
+            <button type="button" class="btn" id="btn-settings">⚙ настройки</button>
+          </div>
+          <p class="mode-hint" id="mode-hint">
+            Держи пальцы согнутыми на столе, выпрямляй нужные — аккорд печатается, когда удержан ~0,12 с.
+          </p>
+        </section>
+
+        <aside class="side-col">
+          <section class="card">
+            <div class="card-head">
+              <h2>Текст</h2>
+              <span class="muted" id="text-stats">0 симв. · 0 слов</span>
+            </div>
+            <textarea id="out" class="out" spellcheck="false" placeholder="Здесь появится набранный текст…"></textarea>
+            <div class="key-row">
+              <button type="button" class="key" data-token="space">пробел</button>
+              <button type="button" class="key" data-token="backspace">⌫ backspace</button>
+              <button type="button" class="key" data-token="enter">⏎</button>
+              <button type="button" class="key" data-token="clear">очистить</button>
+              <button type="button" class="key key-lang" id="btn-lang" title="Переключить раскладку (аккорд: оба больших пальца)">РУС</button>
+            </div>
+          </section>
+
+          <section class="card card-fingers">
+            <div class="card-head">
+              <h2>Пальцы</h2>
+              <span class="mono" id="chord-code">L:00000|R:00000</span>
+            </div>
+            <div class="hands" id="hands-panel"></div>
+            <p class="legend">
+              <span class="legend-dot"></span> заполнено — палец выпрямлен (бит 1)
+            </p>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <h2>Последнее</h2>
+              <span class="muted" id="fired-count">0 нажатий</span>
+            </div>
+            <div class="last-tokens" id="last-tokens">—</div>
+            <div class="muted small" id="last-note">Шпаргалка — кнопка «шпаргалка» внизу.</div>
+          </section>
+        </aside>
+      </main>
+
+      <footer class="foot">
+        <span>MediaPipe Hands · всё локально, без облака · <span id="foot-status">загрузка…</span></span>
+        <span class="muted">запуск: <code>python3 -m http.server 8765</code> → <code>http://127.0.0.1:8765/app/</code></span>
+      </footer>
+    </div>
+
+    <!-- ======================= Шпаргалка ======================= -->
+    <div class="modal" id="modal-cheat" hidden>
+      <div class="modal-backdrop" data-close></div>
+      <div class="modal-window modal-wide" role="dialog" aria-modal="true" aria-label="Шпаргалка по аккордам">
+        <div class="modal-head">
+          <h2>Шпаргалка: аккорды <span class="mono" id="cheat-count"></span></h2>
+          <div class="modal-actions">
+            <div class="segmented segmented-sm" id="cheat-lang">
+              <button type="button" data-lang="ru" class="active">РУС</button>
+              <button type="button" data-lang="en">ENG</button>
+            </div>
+            <button type="button" class="btn" id="btn-cheat-print">🖨 печать</button>
+            <button type="button" class="btn btn-ghost" data-close>✕</button>
+          </div>
+        </div>
+        <p class="muted small modal-note">
+          Бит = выпрямленный палец. Порядок точек: большой, указательный, средний, безымянный, мизинец.
+          Аккорды с 4+ пальцами — макросы (целые слова). Перепридумать раскладку можно в «Настройки → JSON раскладки».
+        </p>
+        <div class="cheat-content" id="cheat-content"></div>
+      </div>
+    </div>
+
+    <!-- ======================= Настройки ======================= -->
+    <div class="modal" id="modal-settings" hidden>
+      <div class="modal-backdrop" data-close></div>
+      <div class="modal-window" role="dialog" aria-modal="true" aria-label="Настройки">
+        <div class="modal-head">
+          <h2>Настройки</h2>
+          <button type="button" class="btn btn-ghost" data-close>✕</button>
+        </div>
+
+        <div class="settings-grid">
+          <section class="settings-block">
+            <h3>Аккорды</h3>
+            <label class="setting-row">
+              <span>Удержание, мс <output id="out-hold">120</output></span>
+              <input type="range" id="set-hold" min="60" max="300" step="10" value="120" />
+            </label>
+            <label class="setting-row">
+              <span>Режим переходов</span>
+              <select id="set-chord-mode">
+                <option value="neutral">нужен «отдых» (надёжно)</option>
+                <option value="direct">без отдыха (быстрее)</option>
+              </select>
+            </label>
+            <label class="setting-row">
+              <span>Порог «палец выпрямлен» <output id="out-enter">0.62</output></span>
+              <input type="range" id="set-enter" min="0.45" max="0.85" step="0.01" value="0.62" />
+            </label>
+            <label class="setting-row">
+              <span>Порог «палец согнут» <output id="out-exit">0.45</output></span>
+              <input type="range" id="set-exit" min="0.25" max="0.7" step="0.01" value="0.45" />
+            </label>
+            <label class="setting-row setting-check">
+              <input type="checkbox" id="set-swap" checked />
+              <span>Поменять руки (если Л/П перепутаны)</span>
+            </label>
+            <label class="setting-row setting-check">
+              <input type="checkbox" id="set-skeleton" checked />
+              <span>Показывать скелет кисти</span>
+            </label>
+          </section>
+
+          <section class="settings-block">
+            <h3>Сетка (grid)</h3>
+            <label class="setting-row">
+              <span>Задержка наведения, мс <output id="out-dwell">320</output></span>
+              <input type="range" id="set-dwell" min="120" max="900" step="10" value="320" />
+            </label>
+            <label class="setting-row setting-check">
+              <input type="checkbox" id="set-tap" checked />
+              <span>Тап пальцем как «нажатие» (экспериментально)</span>
+            </label>
+            <label class="setting-row">
+              <span>Чувствительность тапа <output id="out-tap">1.0</output></span>
+              <input type="range" id="set-tap-sens" min="0.4" max="2.5" step="0.1" value="1" />
+            </label>
+            <div class="setting-row setting-grid-rect">
+              <span>Положение сетки</span>
+              <div class="rect-controls">
+                <label>x <input type="range" id="set-rect-x" min="0" max="0.9" step="0.01" value="0.06" /></label>
+                <label>y <input type="range" id="set-rect-y" min="0" max="0.85" step="0.01" value="0.54" /></label>
+                <label>w <input type="range" id="set-rect-w" min="0.2" max="0.98" step="0.01" value="0.88" /></label>
+                <label>h <input type="range" id="set-rect-h" min="0.15" max="0.9" step="0.01" value="0.42" /></label>
+              </div>
+            </div>
+            <button type="button" class="btn" id="btn-fit-grid">Подогнать под руки</button>
+          </section>
+        </div>
+
+        <section class="settings-block">
+          <h3>JSON раскладки <span class="muted small">(какие аккорды печатают какие буквы/слова)</span></h3>
+          <p class="muted small">
+            Ключ — код аккорда <code>L:01000|R:00000</code> (L/R = руки, биты: большой, указательный, средний, безымянный, мизинец).
+            Значение — массив токенов: буква, слово-макрос или служебный токен
+            <code>space</code>, <code>backspace</code>, <code>enter</code>, <code>lang</code>.
+          </p>
+          <textarea id="map-json" class="map-json" spellcheck="false"></textarea>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-accent" id="btn-map-apply">Применить</button>
+            <button type="button" class="btn" id="btn-map-reset">Сбросить к стандартной</button>
+            <span class="muted small" id="map-status"></span>
+          </div>
+        </section>
+
+        <div class="modal-actions modal-footer">
+          <button type="button" class="btn btn-ghost" id="btn-settings-reset">Сбросить все настройки</button>
+          <button type="button" class="btn btn-accent" data-close>Готово</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="main.js"></script>
+  </body>
+</html>
