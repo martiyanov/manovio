@@ -36,6 +36,8 @@ export const SHEET = {
     thumbOffsetXMm: 20,
     thumbOffsetYMm: 16,
   },
+  // координатная сетка на печатном листе (для обучения личной раскладки)
+  grid: { x0: 48.5, y0: 20, stepMm: 20, cols: 10, rows: 9 },
   // совместимость с печатью/старыми полями
   keySizeMm: 15,
 };

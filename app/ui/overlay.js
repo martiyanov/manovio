@@ -38,6 +38,36 @@ function drawSheet(ctx, s, w, h, k) {
   if (!sheet) return;
   const hot = sheet.hot || new Set();
   const wizIds = new Set(s.wizard?.targetIds || []);
+
+  // Пока личная раскладка не обучена — только координатная сетка и точки,
+  // которые пользователь уже показал.
+  if (sheet.grid) {
+    ctx.save();
+    ctx.lineWidth = 1 * k;
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.22)';
+    for (const [a, b] of sheet.lines) {
+      ctx.beginPath();
+      ctx.moveTo(a.x * w, a.y * h);
+      ctx.lineTo(b.x * w, b.y * h);
+      ctx.stroke();
+    }
+    for (const p of sheet.points || []) {
+      const x = p.display.x * w;
+      const y = p.display.y * h;
+      ctx.beginPath();
+      ctx.arc(x, y, 5 * k, 0, Math.PI * 2);
+      ctx.fillStyle = COLORS.accent;
+      ctx.fill();
+      ctx.fillStyle = '#04121c';
+      ctx.font = `700 ${Math.max(8, 9 * k)}px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      drawTextUpright(ctx, p.label || p.key || '', x, y - 11 * k);
+    }
+    ctx.restore();
+    return;
+  }
+
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const key of sheet.keys) {

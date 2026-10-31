@@ -191,20 +191,17 @@ test('калибровка: пропуск и отмена', () => {
   assert.equal(wiz.active, false);
 });
 
-test('калибровка с печатным листом: сразу проверка клавиш, без шага рук', () => {
+test('калибровка по сетке: клавиши записываются как точки личной раскладки', () => {
   const kb = new SplitKeyboard();
   const tap = new TapDetector();
-  const calls = [];
   const wiz = new CalibrationWizard(kb, tap, {
     skipHome: true,
+    capture: true,
     sheetMode: true,
-    mapper: (event) => {
-      calls.push(event);
-      return { key: event.expectKey ?? null, token: event.expectToken ?? null };
-    },
+    positionOf: (event) => ({ x: event.mmX, y: event.mmY }),
   });
   wiz.start(0);
-  assert.equal(wiz.phase, 'verify', 'лист: сразу проверка');
+  assert.equal(wiz.phase, 'verify', 'сетка: сразу обучение');
   assert.equal(wiz.targets.length, 42);
   const target = wiz.target;
   const res = wiz.update(
@@ -215,14 +212,27 @@ test('калибровка с печатным листом: сразу пров
       hand: 'Left',
       finger: target.finger,
       t: 100,
-      expectKey: target.token ? null : target.key,
-      expectToken: target.token ?? null,
+      mmX: 120,
+      mmY: 80,
     }],
     100,
   );
   assert.equal(res.done, false);
-  assert.equal(wiz.idx, 1, 'клавиша подтверждена');
+  assert.equal(wiz.idx, 1, 'клавиша записана');
   assert.equal(wiz.diagnostics.at(-1).status, 'ok');
-  assert.equal(calls.length, 1, 'использован маппер листа');
+  const captured = wiz.capturePoints.find((p) => p.id === target.ids[0]);
+  assert.ok(captured, 'точка клавиши сохранена');
+  assert.equal(captured.x, 120);
+  assert.equal(captured.y, 80);
+  // повторное слишком близкое место не записывается
+  const next = wiz.target;
+  const dup = wiz.update(
+    {},
+    [{ x: 0.5, y: 0.5, hand: 'Left', finger: next.finger, t: 200, mmX: 121, mmY: 81 }],
+    200,
+  );
+  assert.equal(wiz.idx, 1, 'близкая точка отклонена');
+  assert.equal(wiz.diagnostics.at(-1).status, 'wrong');
+  assert.match(dup.message || '', /слишком близко/);
   wiz.cancel();
 });

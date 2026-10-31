@@ -218,9 +218,9 @@ try {
     fail('мастер калибровки не запустился', JSON.stringify(wizardStart));
   }
 
-  // Печатный лист: привязка по гомографии и тап в спроецированную клавишу.
-  const sheetTyped = await page.evaluate(async () => {
-    const { SHEET, homographyFromQuad, projectSheetKeys } = await import('/app/engine/sheet.js');
+  // Печатный лист: привязка по гомографии и обучение личной раскладки.
+  const sheetState = await page.evaluate(async () => {
+    const { SHEET, homographyFromQuad } = await import('/app/engine/sheet.js');
     const src = SHEET.markers.map((m) => ({ x: m.x, y: m.y }));
     const quad = [
       { x: 0.2, y: 0.25 },
@@ -230,34 +230,39 @@ try {
     ];
     const map = homographyFromQuad(src, quad);
     const applied = window.__tabletype.applySheet(map, 'smoke');
-    const key = projectSheetKeys(map).find((k) => k.key === 'а');
-    window.__tabletype.fireToken('clear', performance.now());
-    window.__tabletype.state.qwertyResolver.push({
-      hand: 'Left', finger: 'index', x: key.center.x, y: key.center.y, t: performance.now(), speed: 4,
-    });
-    window.__tabletype.processDetection({ landmarks: [], handedness: [] }, performance.now() + 200, 16 / 9);
-    return { applied, text: window.__tabletype.getText(), keys: projectSheetKeys(map).length };
-  });
-  const sheetWizard = await page.evaluate(() => {
     document.querySelector('#btn-calibrate').click();
+    const wizard = window.__tabletype.state.wizard;
+    const started = {
+      phase: wizard?.phase,
+      targets: wizard?.targets.length,
+      capture: Boolean(wizard?.captureMode),
+    };
+    const target = wizard?.target;
+    const now = performance.now();
+    const tap = { x: 0.5, y: 0.5, hand: 'Left', finger: target?.finger || 'index', t: now, speed: 4 };
+    const res = wizard?.update({}, [tap], now);
     return {
-      phase: window.__tabletype.state.wizard?.phase,
-      targets: window.__tabletype.state.wizard?.targets.length,
+      applied,
+      started,
+      captured: res?.message || '',
+      learned: Object.keys(wizard?.learned || {}).length,
+      idx: wizard?.idx,
     };
   });
   await page.evaluate(() => {
-    document.querySelector('#btn-calibrate').click(); // отмена мастера
+    document.querySelector('#btn-calibrate')?.click(); // отмена мастера
     document.querySelector('#btn-sheet-reset').click();
+    document.querySelector('#btn-layout-reset')?.click();
   });
-  if (sheetWizard.phase === 'verify' && sheetWizard.targets === 42) {
-    pass('лист: мастер сразу проверяет клавиши', `${sheetWizard.targets} целей`);
+  if (sheetState.started.phase === 'verify' && sheetState.started.targets === 42 && sheetState.started.capture) {
+    pass('лист: обучение раскладки запускается', `${sheetState.started.targets} целей`);
   } else {
-    fail('лист: мастер не перешёл к проверке', JSON.stringify(sheetWizard));
+    fail('лист: обучение раскладки не запустилось', JSON.stringify(sheetState));
   }
-  if (sheetTyped.applied && sheetTyped.text === 'а') {
-    pass('печатный лист: тап в спроецированную клавишу', `${sheetTyped.keys} клавиш`);
+  if (sheetState.applied && sheetState.learned === 1 && sheetState.idx === 1) {
+    pass('лист: точка клавиши записалась', sheetState.captured);
   } else {
-    fail('печатный лист: тап не сработал', JSON.stringify(sheetTyped));
+    fail('лист: точка клавиши не записалась', JSON.stringify(sheetState));
   }
 
   // Для скриншота: показываем синтетические руки поверх секторов (presence

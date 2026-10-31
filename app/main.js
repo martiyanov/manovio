@@ -20,7 +20,8 @@ import { MouseMode } from './engine/mouse.js';
 import { MouseBridge } from './ui/mouse.js';
 import { ClickSound } from './ui/sound.js';
 import { normalizeOrientation, videoTransform, overlayTransform, ORIENTATION_LABELS } from './engine/orientation.js';
-import { SHEET, homographyFromQuad, applyHomography, projectSheetKeys, sheetCellFor, sheetMetrics } from './engine/sheet.js';
+import { SHEET, homographyFromQuad, applyHomography, invertHomography, projectSheetKeys, sheetCellFor, sheetMetrics } from './engine/sheet.js';
+import { personalCellFor, personalCells } from './engine/personal.js';
 import { detectSheetMarkers } from './engine/sheet-detect.js';
 import { demoFrames } from './engine/synth.js';
 import { drawOverlay, syncCanvas } from './ui/overlay.js';
@@ -49,6 +50,7 @@ const DEFAULT_SETTINGS = {
   cameraId: '',
   qwertyProfile: null,
   sheetMap: null,
+  personalLayout: null,
   tapCount: 0,
   lastTap: null,
   mouseEnabled: false,
@@ -90,6 +92,7 @@ const state = {
   calibrationReport: null,
   sheetPicking: null,
   sheetMetrics: null,
+  personalLayout: null,
   raisedNoticeAt: 0,
   cameraDevices: [],
   mouse: new MouseMode(),
@@ -169,6 +172,7 @@ function loadSettings() {
   if (!Array.isArray(merged.sheetMap) || merged.sheetMap.length !== 9 || !merged.sheetMap.every(Number.isFinite)) {
     merged.sheetMap = null;
   }
+  merged.personalLayout = merged.personalLayout && typeof merged.personalLayout === 'object' && merged.personalLayout.keys ? merged.personalLayout : null;
   merged.mouseEnabled = Boolean(merged.mouseEnabled);
   merged.mouseSens = clampNumber(merged.mouseSens, 100, 1500, 400);
   merged.mouseInvertX = Boolean(merged.mouseInvertX);
@@ -522,10 +526,23 @@ function screenToDisplay(x, y) {
   }
 }
 
-function sheetKb() {
+function personalActive() {
+  return sheetActive() && Boolean(state.personalLayout?.keys && Object.keys(state.personalLayout.keys).length);
+}
+
+function personalKb() {
+  const map = state.settings.sheetMap;
+  const layout = state.personalLayout;
+  if (!map || !layout) return null;
+  return { cellFor: (ev) => personalCellFor(layout, map, ev) };
+}
+
+function sheetPointOf(tap) {
   const map = state.settings.sheetMap;
   if (!map) return null;
-  return { cellFor: (ev) => sheetCellFor(map, ev) };
+  const inv = invertHomography(map);
+  if (!inv) return null;
+  return applyHomography(inv, { x: tap.x, y: tap.y });
 }
 
 function updateSheetUI() {
@@ -534,7 +551,10 @@ function updateSheetUI() {
     if (sheetActive()) {
       const m = state.sheetMetrics || sheetMetrics(state.settings.sheetMap);
       const pxmm = ((m.pxPerMmX + m.pxPerMmY) / 2) * (overlay.width || 1280);
-      status.textContent = `лист привязан · ${pxmm.toFixed(1)} px/мм · наклон ${m.skewDeg.toFixed(1)}° · перспектива ${(m.perspective * 100).toFixed(1)}%`;
+      const n = state.personalLayout?.keys ? Object.keys(state.personalLayout.keys).length : 0;
+      status.textContent = n
+        ? `лист привязан · раскладка: ${n} клавиш · ${pxmm.toFixed(1)} px/мм · наклон ${m.skewDeg.toFixed(1)}°`
+        : `лист привязан · раскладка не обучена · ${pxmm.toFixed(1)} px/мм · наклон ${m.skewDeg.toFixed(1)}°`;
     } else {
       status.textContent = 'лист не привязан';
     }
@@ -553,7 +573,10 @@ function applySheet(map, source = 'вручную') {
   saveSettings();
   updateSheetUI();
   const m = state.sheetMetrics;
-  panels.setLast([], `лист привязан (${source}): ${((m.pxPerMmX + m.pxPerMmY) / 2 * (overlay.width || 1280)).toFixed(1)} px/мм, наклон ${m.skewDeg.toFixed(1)}°`);
+  const n = state.personalLayout?.keys ? Object.keys(state.personalLayout.keys).length : 0;
+  panels.setLast([], n
+    ? `лист привязан (${source}): раскладка ${n} клавиш, ${((m.pxPerMmX + m.pxPerMmY) / 2 * (overlay.width || 1280)).toFixed(1)} px/мм`
+    : `лист привязан (${source}): нажмите «мастер калибровки», чтобы показать клавиши на сетке`);
   addEffect('ЛИСТ', 0.5, 0.22, 'ok');
   return true;
 }
@@ -636,19 +659,49 @@ function pickSheetPoint(point) {
 function sheetView() {
   if (!sheetActive()) return null;
   const map = state.settings.sheetMap;
-  const keys = projectSheetKeys(map);
+  const metrics = state.sheetMetrics || sheetMetrics(map);
   const hot = new Set();
-  for (const role of ['Left', 'Right']) {
-    const hand = state.hands?.[role];
-    if (!hand) continue;
-    for (const finger of ['thumb', 'index', 'middle', 'ring', 'pinky']) {
-      const tip = hand.tips?.[finger];
-      if (!tip) continue;
-      const cell = sheetCellFor(map, { x: tip.x, y: tip.y, finger });
-      if (cell) hot.add(cell.colId);
+
+  if (personalActive()) {
+    const cells = personalCells(state.personalLayout);
+    const keys = cells.map((cell) => ({
+      ...cell,
+      corners: cell.points.map((p) => applyHomography(map, p)),
+      center: applyHomography(map, { x: cell.x, y: cell.y }),
+    }));
+    for (const role of ['Left', 'Right']) {
+      const hand = state.hands?.[role];
+      if (!hand) continue;
+      for (const finger of ['thumb', 'index', 'middle', 'ring', 'pinky']) {
+        const tip = hand.tips?.[finger];
+        if (!tip) continue;
+        const cell = personalCellFor(state.personalLayout, map, { x: tip.x, y: tip.y, finger });
+        if (cell) hot.add(cell.colId);
+      }
     }
+    return { personal: true, keys, hot, metrics };
   }
-  return { keys, hot, metrics: state.sheetMetrics || sheetMetrics(map) };
+
+  // Пока раскладка не обучена — рисуем координатную сетку и уже показанные точки.
+  const g = SHEET.grid;
+  const lines = [];
+  for (let i = 0; i <= g.cols; i++) {
+    lines.push([
+      applyHomography(map, { x: g.x0 + i * g.stepMm, y: g.y0 }),
+      applyHomography(map, { x: g.x0 + i * g.stepMm, y: g.y0 + g.rows * g.stepMm }),
+    ]);
+  }
+  for (let i = 0; i <= g.rows; i++) {
+    lines.push([
+      applyHomography(map, { x: g.x0, y: g.y0 + i * g.stepMm }),
+      applyHomography(map, { x: g.x0 + g.cols * g.stepMm, y: g.y0 + i * g.stepMm }),
+    ]);
+  }
+  const points = (state.wizard?.capturePoints || []).map((p) => ({
+    ...p,
+    display: applyHomography(map, { x: p.x, y: p.y }),
+  }));
+  return { grid: true, lines, points, hot, metrics };
 }
 
 function saveCalibrationReport(report) {
@@ -699,6 +752,24 @@ function downloadCalibrationReport() {
 
 function handleWizardDone(profile) {
   const report = state.wizard?.report || null;
+  if (profile.personal) {
+    state.personalLayout = profile;
+    state.settings.personalLayout = profile;
+    state.tap.applyTuning(profile.tuning);
+    saveSettings();
+    if (report) saveCalibrationReport(report);
+    state.wizard = null;
+    state.wizardView = null;
+    state.wizardMessage = '';
+    state.qwertyResolver.reset();
+    state.tap.reset();
+    updateCalibrateButton();
+    updateSheetUI();
+    const s = profile.diagnostics || {};
+    panels.setLast([], `раскладка по сетке сохранена: ${profile.verified ?? 0}/${s.total ?? 0} клавиш, пропущено ${profile.skipped ?? 0}, ошибок ${profile.failed ?? 0}`);
+    addEffect('РАСКЛАДКА OK', 0.5, 0.22, 'ok');
+    return;
+  }
   if (profile.sheetMode) {
     // Проверка печатного листа: геометрию клавиш не трогаем (она задана
     // гомографией листа), применяем только пороги тап-детектора.
@@ -736,7 +807,8 @@ function processQwerty(hands, tMs) {
   const kb = state.qwerty;
   kb.aspect = state.aspect;
   const sheet = sheetActive();
-  if (sheet) state.qwertyResolver.kb = sheetKb();
+  const personal = personalActive();
+  if (sheet) state.qwertyResolver.kb = personal ? personalKb() : null;
 
   // Мастер калибровки: в это время тапы идут в мастер, а не в текст.
   if (state.wizard) {
@@ -813,7 +885,11 @@ function processQwerty(hands, tMs) {
           state.sound.play('miss');
           continue;
         }
-      } else if (!sheetCellFor(state.settings.sheetMap, tap)) {
+      } else if (!personal) {
+        addEffect('сначала раскладка', tap.x, tap.y, 'error');
+        state.sound.play('miss');
+        continue;
+      } else if (!personalCellFor(state.personalLayout, state.settings.sheetMap, tap)) {
         addEffect('мимо листа', tap.x, tap.y, 'error');
         state.sound.play('miss');
         continue;
@@ -910,16 +986,17 @@ function onCalibrate() {
     state.tap,
     sheetMode
       ? {
-          mapper: (tap) => sheetCellFor(state.settings.sheetMap, tap),
           skipHome: true,
+          capture: true,
           sheetMode: true,
+          positionOf: (tap) => sheetPointOf(tap),
         }
       : {},
   );
   state.wizard.start(state.now || performance.now());
   state.wizardView = state.wizard.view(state.now || performance.now());
   state.wizardMessage = sheetMode
-    ? 'проверка печатного листа: нажимайте названные клавиши'
+    ? 'покажите раскладку: положите руки на сетку и тапайте названные клавиши'
     : 'положите руки свободно на стол';
   state.tap.reset();
   state.qwertyResolver.reset();
@@ -927,7 +1004,7 @@ function onCalibrate() {
   updateCalibrateButton();
   panels.hideBanner();
   panels.setLast([], sheetMode
-    ? 'проверка печатного листа: нажимайте названные клавиши'
+    ? 'покажите раскладку на сетке: приложение назовёт клавиши, тапайте по своим местам'
     : 'мастер калибровки: положите обе руки свободно на стол');
 }
 
@@ -1593,6 +1670,13 @@ function bindUI() {
     saveSettings();
   });
   $('btn-calib-report').addEventListener('click', downloadCalibrationReport);
+  $('btn-layout-reset').addEventListener('click', () => {
+    state.personalLayout = null;
+    state.settings.personalLayout = null;
+    saveSettings();
+    updateSheetUI();
+    panels.setLast([], 'раскладка по сетке сброшена — нажмите «мастер калибровки», чтобы показать клавиши заново');
+  });
   $('btn-sheet').addEventListener('click', () => (state.sheetPicking ? cancelSheetPicking() : startSheetPicking()));
   $('btn-sheet-detect').addEventListener('click', () => {
     if (!state.sheetPicking) return;
@@ -1846,6 +1930,7 @@ function init() {
 
   state.mouseBridge.onStatus = () => updateMouseBadge();
   state.sheetMetrics = sheetActive() ? sheetMetrics(state.settings.sheetMap) : null;
+  state.personalLayout = state.settings.personalLayout || null;
   loadCalibrationReport();
   updateSheetUI();
   if (state.settings.mouseEnabled) state.mouseBridge.connect();
@@ -1881,6 +1966,7 @@ function init() {
     getMouseBridge: () => state.mouseBridge,
     getSound: () => state.sound,
     getSheet: () => ({ map: state.settings.sheetMap, metrics: state.sheetMetrics }),
+    getPersonalLayout: () => state.personalLayout,
     applySheet,
     startSheetPicking,
     refreshCameraSelect,
