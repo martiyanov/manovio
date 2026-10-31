@@ -132,6 +132,7 @@ export class CalibrationWizard {
       skipped: this.skipped,
       failed: this.failed,
       wrongAttempts: count('wrong'),
+      fingerMismatches: this.diagnostics.filter((d) => d.fingerMismatch).length,
       diagnostics: this.diagnostics.length,
       taps: this.samples.length,
     };
@@ -265,6 +266,8 @@ export class CalibrationWizard {
       tap: {
         x: tap.x,
         y: tap.y,
+        hand: tap.hand || null,
+        finger: tap.finger || null,
         speed: tap.speed ?? 0,
         peak: tap.peak ?? 0,
         vy: tap.vy ?? 0,
@@ -273,6 +276,7 @@ export class CalibrationWizard {
       },
       projected: proj ? { r: proj.r, theta: proj.theta, side: proj.side } : null,
     };
+    if (tap.finger && target.finger && tap.finger !== target.finger) base.fingerMismatch = true;
 
     if (got === expected) {
       base.status = 'ok';
@@ -285,7 +289,7 @@ export class CalibrationWizard {
       this.targetT0 = nowMs;
       return {
         advanced: true,
-        message: `«${target.label}» — ок (${this.idx}/${this.targets.length})`,
+        message: `«${target.label}» — ок${base.fingerMismatch ? ' (другим пальцем)' : ''} (${this.idx}/${this.targets.length})`,
       };
     }
 
@@ -346,6 +350,9 @@ export class CalibrationWizard {
         }
       }
     }
+    if (pos && tap.finger && target.finger && tap.finger !== target.finger) {
+      base.fingerMismatch = true;
+    }
     if (!problem) {
       this.learned[target.ids[0]] = {
         x: Math.round(pos.x * 10) / 10,
@@ -371,7 +378,7 @@ export class CalibrationWizard {
       this.targetT0 = nowMs;
       return {
         advanced: true,
-        message: `«${target.label}» → (${pos.x.toFixed(0)}, ${pos.y.toFixed(0)}) мм; ${this.idx}/${this.targets.length}`,
+        message: `«${target.label}» → (${pos.x.toFixed(0)}, ${pos.y.toFixed(0)}) мм${base.fingerMismatch ? ' (другим пальцем)' : ''}; ${this.idx}/${this.targets.length}`,
       };
     }
 
