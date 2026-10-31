@@ -8,7 +8,8 @@
     "serve": "python3 -m http.server 8765",
     "test": "node --test tests/*.test.mjs",
     "cheatsheet": "node tools/gen-cheatsheet.mjs",
-    "smoke": "node tools/smoke.mjs"
+    "smoke": "node tools/smoke.mjs",
+    "replay": "node tools/replay.mjs"
   },
   "devDependencies": {
     "puppeteer-core": "^24.0.0"

@@ -80,6 +80,7 @@ const state = {
   qwerty: null,
   qwertyResolver: null,
   qwertyStatus: null,
+  lastResult: null,
   wizard: null,
   wizardView: null,
   wizardMessage: '',
@@ -396,6 +397,7 @@ function processDetection(result, tMs, aspect) {
     state.fpsStart = tMs;
   }
 
+  state.lastResult = result;
   const analyzed = state.analyzer.analyze(result, tMs, { aspect });
   const hands = state.presence.update(analyzed.hands, tMs);
   state.hands = hands;
@@ -766,18 +768,30 @@ function recordFrame(tMs) {
   const rec = state.recording;
   if (!rec || rec.frames.length >= 40000) return;
   const round = (v) => Math.round(v * 100) / 100;
+  const round4 = (v) => Math.round(v * 10000) / 10000;
   const ext = (hand) => {
     if (!hand) return null;
     const out = {};
     for (const f of ['thumb', 'index', 'middle', 'ring', 'pinky']) out[f] = round(hand.extension[f]);
     return out;
   };
+  // Сырые landmark'ы кадра — нужны replay-инструменту (tools/replay.mjs),
+  // чтобы прогнать реальную печать через тот же движок офлайн.
+  const raw = state.lastResult;
+  const landmarks = Array.isArray(raw?.landmarks)
+    ? raw.landmarks.map((pts) => pts.map((p) => [round4(p.x), round4(p.y ?? 0), round4(p.z ?? 0)]))
+    : null;
+  const handedness = Array.isArray(raw?.handedness)
+    ? raw.handedness.map((h) => h?.[0]?.categoryName || null)
+    : null;
   rec.frames.push({
     t: Math.round(tMs),
     l: ext(state.hands.Left),
     r: ext(state.hands.Right),
     code: state.mode === 'chord' ? state.chordCode : null,
     hover: state.hoverCell ? state.hoverCell.id : null,
+    aspect: round(state.aspect * 1000) / 1000,
+    raw: landmarks ? { landmarks, handedness } : null,
   });
 }
 
@@ -796,6 +810,8 @@ function downloadRecording() {
     created: new Date().toISOString(),
     lang: state.lang,
     mode: state.mode,
+    aspect: state.aspect,
+    orientation: state.settings.orientation,
     settings: state.settings,
     map: getMap(),
   };
