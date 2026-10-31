@@ -18,6 +18,7 @@ import { SplitKeyboard, QwertyResolver } from './engine/qwerty.js';
 import { CalibrationWizard } from './engine/calibration.js';
 import { MouseMode } from './engine/mouse.js';
 import { MouseBridge } from './ui/mouse.js';
+import { ClickSound } from './ui/sound.js';
 import { demoFrames } from './engine/synth.js';
 import { drawOverlay, syncCanvas } from './ui/overlay.js';
 import { Panels } from './ui/panels.js';
@@ -48,6 +49,10 @@ const DEFAULT_SETTINGS = {
   mouseSens: 400,
   mouseInvertX: false,
   mouseInvertY: false,
+  soundEnabled: true,
+  soundVolume: 0.6,
+  soundPreset: 'typewriter',
+  soundMiss: true,
   settingsVersion: 2,
 };
 
@@ -78,6 +83,7 @@ const state = {
   cameraDevices: [],
   mouse: new MouseMode(),
   mouseBridge: new MouseBridge(),
+  sound: new ClickSound(),
   hands: { Left: null, Right: null },
   pointer: null,
   hoverCell: null,
@@ -152,6 +158,10 @@ function loadSettings() {
   merged.mouseSens = clampNumber(merged.mouseSens, 100, 1500, 400);
   merged.mouseInvertX = Boolean(merged.mouseInvertX);
   merged.mouseInvertY = Boolean(merged.mouseInvertY);
+  merged.soundEnabled = Boolean(merged.soundEnabled);
+  merged.soundVolume = clampNumber(merged.soundVolume, 0, 1, 0.6);
+  if (!['typewriter', 'mechanical', 'soft'].includes(merged.soundPreset)) merged.soundPreset = 'typewriter';
+  merged.soundMiss = Boolean(merged.soundMiss);
   merged.swapHands = Boolean(merged.swapHands);
   merged.showSkeleton = Boolean(merged.showSkeleton);
   merged.tapEnabled = Boolean(merged.tapEnabled);
@@ -212,6 +222,10 @@ function createEngine() {
   state.mouse.sens = s.mouseSens;
   state.mouse.invertX = s.mouseInvertX;
   state.mouse.invertY = s.mouseInvertY;
+  state.sound.setEnabled(s.soundEnabled);
+  state.sound.setVolume(s.soundVolume);
+  state.sound.setPreset(s.soundPreset);
+  state.sound.setMissEnabled(s.soundMiss);
 }
 
 function syncSettingsUI() {
@@ -235,6 +249,11 @@ function syncSettingsUI() {
   $('out-mouse-sens').textContent = String(Math.round(s.mouseSens));
   $('set-mouse-invx').checked = s.mouseInvertX;
   $('set-mouse-invy').checked = s.mouseInvertY;
+  $('set-sound').checked = s.soundEnabled;
+  $('set-sound-preset').value = s.soundPreset;
+  $('set-sound-vol').value = s.soundVolume;
+  $('out-sound-vol').textContent = Number(s.soundVolume).toFixed(2);
+  $('set-sound-miss').checked = s.soundMiss;
   $('set-qwerty-relocate').value = s.qwertyRelocateMs / 1000;
   $('out-qwerty-relocate').textContent = (s.qwertyRelocateMs / 1000).toFixed(1);
   $('set-qwerty-combo').value = s.qwertyComboMs;
@@ -321,6 +340,7 @@ function fireTokens(tokens, tMs, meta = {}) {
     meta.code ? `код ${meta.code}` : meta.source === 'tap' ? 'тап' : meta.source === 'dwell' ? 'задержка' : 'кнопка',
   );
   panels.bumpFired();
+  state.sound.play(meta.kind === 'combo' ? 'combo' : 'key');
 
   const label = (tokens || []).map((t) => tokenLabel(t)).join('');
   const point = meta.point || { x: 0.5, y: 0.3 };
@@ -423,6 +443,7 @@ function processGrid(hands, tMs) {
       const pointing = hand ? Math.max(hand.extension.index ?? 0, hand.extension.middle ?? 0) : 0;
       if (!hit) {
         addEffect('мимо', tap.x, tap.y, 'error');
+        state.sound.play('miss');
         continue;
       }
       if (pointing < POINTER_MIN_EXTENSION) continue;
@@ -547,6 +568,7 @@ function processQwerty(hands, tMs) {
       const st = state.qwertyStatus.sides[side];
       if (!st?.ready || st.misaligned) {
         addEffect('клавиатура не на месте', tap.x, tap.y, 'error');
+        state.sound.play('miss');
         continue;
       }
       state.qwertyResolver.push(tap);
@@ -564,7 +586,11 @@ function applyQwertyResult(res, tMs) {
     panels.setLast([], 'shift: следующая буква — заглавная');
     return;
   }
-  if (res.kind === 'miss' || !res.tokens.length) return;
+  if (res.kind === 'miss') {
+    state.sound.play('miss');
+    return;
+  }
+  if (!res.tokens.length) return;
   fireTokens(res.tokens, tMs, {
     source: 'qwerty',
     point: res.point,
@@ -1264,6 +1290,28 @@ function bindUI() {
     state.mouse.invertY = event.target.checked;
     saveSettings();
   });
+  $('set-sound').addEventListener('change', (event) => {
+    state.settings.soundEnabled = event.target.checked;
+    state.sound.setEnabled(event.target.checked);
+    saveSettings();
+  });
+  $('set-sound-preset').addEventListener('change', (event) => {
+    state.settings.soundPreset = event.target.value;
+    state.sound.setPreset(event.target.value);
+    saveSettings();
+  });
+  bindRange('set-sound-vol', 'out-sound-vol', {
+    key: 'soundVolume',
+    fmt: (v) => Number(v).toFixed(2),
+    apply: (v) => state.sound.setVolume(v),
+  });
+  $('set-sound-miss').addEventListener('change', (event) => {
+    state.settings.soundMiss = event.target.checked;
+    state.sound.setMissEnabled(event.target.checked);
+    saveSettings();
+  });
+  $('btn-sound-test').addEventListener('click', () => state.sound.test());
+  document.addEventListener('pointerdown', () => state.sound.resume());
 
   if (navigator.mediaDevices?.addEventListener) {
     navigator.mediaDevices.addEventListener('devicechange', () => {
@@ -1495,6 +1543,7 @@ function init() {
     getWizard: () => state.wizard,
     getMouse: () => state.mouse,
     getMouseBridge: () => state.mouseBridge,
+    getSound: () => state.sound,
     refreshCameraSelect,
     restartCamera,
   };

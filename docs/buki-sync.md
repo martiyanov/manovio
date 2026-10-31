@@ -189,13 +189,13 @@ TableType (`app/engine/qwerty.js`, `app/main.js`, `app/ui/overlay.js`):
 | Команда | Результат |
 |---|---|
 | `npm test` | **53/53** |
-| `node tools/smoke.mjs` (headless Chrome) | **19/19** |
+| `node tools/smoke.mjs` (headless Chrome) | **21/21** |
 | `node tools/qa-probe.mjs` | **22/22** |
 
 Изменённые файлы: `app/engine/pipeline.js`, `app/engine/tap.js`,
 `app/engine/synth.js`, `app/engine/qwerty.js`, `app/engine/calibration.js`
 (новый), `app/engine/mouse.js` (новый), `app/main.js`, `app/ui/overlay.js`,
-`app/ui/panels.js`, `app/ui/mouse.js` (новый), `app/index.html`,
+`app/ui/panels.js`, `app/ui/mouse.js` (новый), `app/ui/sound.js` (новый), `app/index.html`,
 `app/styles.css`, `tests/engine.test.mjs`, `tests/qwerty.test.mjs`,
 `tests/calibration.test.mjs` (новый), `tests/mouse.test.mjs` (новый),
 `tests/qa-extra.test.mjs`, `tools/smoke.mjs`, `docs/design.md`,

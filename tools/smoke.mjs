@@ -269,6 +269,17 @@ try {
   if (mouseUI.checkbox && mouseUI.sens) pass('настройки мыши на месте', `статус: ${mouseUI.status}`);
   else fail('настройки мыши не найдены', JSON.stringify(mouseUI));
 
+  const soundUI = await page.evaluate(() => ({
+    checkbox: Boolean(document.querySelector('#set-sound')),
+    preset: Boolean(document.querySelector('#set-sound-preset')),
+    test: Boolean(document.querySelector('#btn-sound-test')),
+    played: window.__tabletype.getSound ? window.__tabletype.getSound().test() : false,
+  }));
+  if (soundUI.checkbox && soundUI.preset && soundUI.test) pass('настройки звука на месте');
+  else fail('настройки звука не найдены', JSON.stringify(soundUI));
+  if (soundUI.played) pass('звук нажатия проигрывается');
+  else fail('звук нажатия не проигрался', JSON.stringify(soundUI));
+
   // Ошибки JS.
   const critical = consoleErrors.filter(
     (e) => !/deprecated|wasm|GPU|swiftshader|WebGL|favicon|ERR_CONNECTION_RESET|Failed to load resource|XNNPACK|TensorFlow Lite|INFO:/i.test(e),
