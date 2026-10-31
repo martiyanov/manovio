@@ -12,7 +12,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { synthResult, synthChordSequence } from '../app/engine/synth.js';
+import { synthResult, synthChordSequence, synthStrikeSequence } from '../app/engine/synth.js';
 import { HandAnalyzer, HandPresenceBuffer } from '../app/engine/pipeline.js';
 import { ChordDecoder, bitsFromHands, parseCode } from '../app/engine/chord.js';
 import { LANG_MAPS, activeMap, validateMap } from '../app/engine/maps.js';
@@ -120,47 +120,59 @@ test('qa chord/direct (регрессия): удержанный аккорд п
 // tap-детектор
 // ---------------------------------------------------------------------------
 
-test('qa tap: быстрый «горб» пальца детектится', () => {
+test('qa tap v2: удар пальцем о стол детектится', () => {
+  // Детектор v2 (перенесён из «Буки»): тап = разгон вниз + резкое торможение,
+  // события берутся по сырым точкам, а не по «горбу» сглаженного y.
+  const analyzer = new HandAnalyzer();
   const tap = new TapDetector();
-  let fired = [];
-  // подъём (y уменьшается) и быстрое опускание на стол
-  const series = [
-    [0, 0.52],
-    [30, 0.45],
-    [60, 0.42],
-    [90, 0.58],
-  ];
-  for (const [t, y] of series) {
-    fired = tap.update([{ key: 'R:index', hand: 'Right', finger: 'index', x: 0.6, y, scale: 0.2 }], t);
-    if (fired.length) break;
+  const events = [];
+  for (const frame of synthStrikeSequence({ hand: 'Right', finger: 'index' })) {
+    const out = analyzer.analyze(frame.result, frame.t, { aspect: ASPECT });
+    events.push(...tap.update(out.hands, frame.t));
   }
-  assert.equal(fired.length, 1);
-  assert.equal(fired[0].hand, 'Right');
-  assert.equal(fired[0].finger, 'index');
+  assert.equal(events.length, 1, `событий: ${events.length}`);
+  assert.equal(events[0].hand, 'Right');
+  assert.equal(events[0].finger, 'index');
 });
 
-test('qa tap: медленный перенос руки вниз/вбок не даёт ложного тапа', () => {
+test('qa tap v2: медленный перенос руки вниз/вбок не даёт ложного тапа', () => {
+  // 0.25 кадра по y и 0.3 по x за ~900 мс — обычный перенос руки.
+  const analyzer = new HandAnalyzer();
   const tap = new TapDetector();
+  const base = synthStrikeSequence({ dy: 0, dz: 0, leadFrames: 1, tailFrames: 0 })[0].result;
   let fires = 0;
-  // 0.25 кадра по y и 0.3 по x за 900 мс — обычный перенос руки.
-  for (let t = 0; t <= 900; t += 33) {
-    const k = t / 900;
-    const s = { key: 'L:index', hand: 'Left', finger: 'index', x: 0.3 + 0.3 * k, y: 0.35 + 0.25 * k, scale: 0.2 };
-    fires += tap.update([s], t).length;
+  const total = 28;
+  for (let i = 0; i < total; i++) {
+    const result = structuredClone(base);
+    const k = i / total;
+    for (const lms of result.landmarks) {
+      for (const p of lms) {
+        p.x += (0.3 * k) / ASPECT;
+        p.y += 0.25 * k;
+      }
+    }
+    const t = i * 33;
+    fires += tap.update(analyzer.analyze(result, t, { aspect: ASPECT }).hands, t).length;
   }
   assert.equal(fires, 0, 'плавный перенос не должен печатать');
 });
 
-test('qa tap (регрессия): пропажа руки >200 мс и возврат ниже не даёт ложного тапа', () => {
+test('qa tap v2 (регрессия): пропажа руки >200 мс и возврат ниже не даёт ложного тапа', () => {
   // Ранее буфер тапа хранил старые точки: рука исчезала и появлялась в новом
   // (более низком) месте — детектор видел «быстрое опускание» и печатал.
-  // Починено в app/engine/tap.js: при паузе >200 мс буфер и armed сбрасываются.
+  // В v2 возврат руки — это перенос (компенсируется медианным сдвигом
+  // пяти пальцев), а после паузы >200 мс состояние пальца сбрасывается.
+  const analyzer = new HandAnalyzer();
   const tap = new TapDetector();
-  const sample = (t, y) => [{ key: 'L:index', hand: 'Left', finger: 'index', x: 0.4, y, scale: 0.2 }];
+  const fire = (result, t) => tap.update(analyzer.analyze(result, t, { aspect: ASPECT }).hands, t).length;
+  const base = synthStrikeSequence({ dy: 0, dz: 0, leadFrames: 3, tailFrames: 0 });
   let fires = 0;
-  for (const t of [0, 33, 66]) fires += tap.update(sample(t, 0.45), t).length;
-  for (const t of [100, 200, 300]) fires += tap.update([], t).length; // рука пропала
-  fires += tap.update(sample(400, 0.95), 400).length; // вернулась намного ниже
+  for (const frame of base) fires += fire(frame.result, frame.t);
+  for (const t of [132, 200, 300, 400]) fires += fire({ landmarks: [], handedness: [] }, t); // рука пропала
+  // Вернулась намного ниже — это перенос в новом месте, а не удар.
+  const back = structuredClone(base[2].result);
+  for (const lms of back.landmarks) for (const p of lms) p.y += 0.5;
+  fires += fire(back, 500);
   assert.equal(fires, 0, 'возврат руки в новом месте не должен считаться тапом');
 });
 

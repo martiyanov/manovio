@@ -12,7 +12,7 @@
  * предсказуемые значения.
  */
 
-import { FINGER_JOINTS, FINGER_NAMES, vec } from './geometry.js';
+import { FINGER_JOINTS, FINGER_NAMES, TIP_INDEX, vec } from './geometry.js';
 import { codeFromBits, parseCode } from './chord.js';
 import { findCodeForToken } from './maps.js';
 
@@ -227,3 +227,69 @@ export function demoFrames({ lang = 'ru', text = 'привет', ...rest } = {})
   const tokens = [...text].map((ch) => (ch === ' ' ? 'space' : ch));
   return synthChordSequence({ lang, tokens, ...rest });
 }
+
+const EXTENDED_ALL = { thumb: 1, index: 1, middle: 1, ring: 1, pinky: 1 };
+
+// Профиль удара: разгон вниз -> касание стола (1.0) -> резкое торможение ->
+// возврат. Значения — доли от dy/dz, поэтому профиль годится для разной
+// глубины удара и разной частоты кадров.
+const STRIKE_Y = [0, 0.2, 0.6, 0.9, 1.0, 0.9, 0.6, 0.3, 0.1, 0];
+const STRIKE_Z = [0, 0.3, 0.7, 1.0, 0.9, 0.7, 0.4, 0.15, 0.03, 0];
+
+/**
+ * Синтетическая серия кадров с ударом одного пальца о стол (детектор тапов v2).
+ *
+ * Все пальцы выпрямлены (рука лежит на столе), ударный палец быстро уходит
+ * кончиком вниз по y и «к столу» по z, затем резко тормозит и возвращается.
+ * Используется в tests/engine.test.mjs вместо камеры.
+ *
+ * @param {object} opts
+ * @param {'Left'|'Right'} [opts.hand] рука, которой бьют
+ * @param {string} [opts.finger] палец удара (index по умолчанию)
+ * @param {number} [opts.dy] ход кончика вниз (доля высоты кадра)
+ * @param {number} [opts.dz] ход по глубине (доля)
+ * @param {number} [opts.leadFrames] кадров покоя до удара
+ * @param {number} [opts.tailFrames] кадров покоя после удара
+ * @returns {Array<{t:number, result:object}>}
+ */
+export function synthStrikeSequence({
+  hand = 'Left',
+  finger = 'index',
+  fps = 30,
+  dy = 0.09,
+  dz = 0.02,
+  leadFrames = 3,
+  tailFrames = 5,
+  wristL = [0.63, 0.92],
+  wristR = [0.37, 0.92],
+  handScale = 0.21,
+  aspect = 16 / 9,
+  swapHandedness = false,
+} = {}) {
+  const base = {
+    Left: { extension: { ...EXTENDED_ALL }, wrist: wristL, handScale, mirror: false, rotation: 0.03 },
+    Right: { extension: { ...EXTENDED_ALL }, wrist: wristR, handScale, mirror: true, rotation: -0.03 },
+  };
+  const handIndex = hand === 'Left' ? 0 : 1;
+  const frames = [];
+  let t = 0;
+  const step = 1000 / fps;
+
+  const push = (progY, progZ) => {
+    const result = synthResult(base, { swapHandedness, aspect });
+    const lm = result.landmarks[handIndex];
+    if (lm && (progY !== 0 || progZ !== 0)) {
+      const tip = lm[TIP_INDEX[finger]];
+      tip.y += dy * progY;
+      tip.z += dz * progZ;
+    }
+    frames.push({ t, result });
+    t += step;
+  };
+
+  for (let i = 0; i < leadFrames; i++) push(0, 0);
+  for (let i = 0; i < STRIKE_Y.length; i++) push(STRIKE_Y[i], STRIKE_Z[i]);
+  for (let i = 0; i < tailFrames; i++) push(0, 0);
+  return frames;
+}
+

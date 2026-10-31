@@ -350,7 +350,7 @@ function processGrid(hands, tMs) {
   }
 
   if (state.settings.tapEnabled) {
-    const taps = state.tap.update(collectTapSamples(hands), tMs);
+    const taps = state.tap.update(hands, tMs);
     for (const tap of taps) {
       const hit = hitTest(state.grid, { x: tap.x, y: tap.y });
       const hand = hands[tap.hand];
@@ -386,20 +386,6 @@ function pickPointer(hands) {
     }
   }
   return best;
-}
-
-function collectTapSamples(hands) {
-  const out = [];
-  for (const role of ['Left', 'Right']) {
-    const hand = hands[role];
-    if (!hand) continue;
-    for (const finger of ['index', 'middle', 'ring', 'pinky']) {
-      const tip = hand.tips[finger];
-      if (!tip) continue;
-      out.push({ key: `${role}:${finger}`, hand: role, finger, x: tip.x, y: tip.y, scale: hand.handScale });
-    }
-  }
-  return out;
 }
 
 function cellCenter(cell) {

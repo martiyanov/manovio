@@ -7,10 +7,16 @@
  *  - назначение ролей Left/Right (с учётом зеркальности селфи-кадра);
  *  - гистерезис "палец выпрямлен / согнут";
  *  - непрерывные значения extension для отладки и будущих моделей;
- *  - координаты для оверлея (зеркальные, нормализованные).
+ *  - координаты для оверлея (зеркальные, нормализованные);
+ *  - метрики движения пальцев по СЫРЫМ точкам для детектора тапов v2:
+ *    скорость кончика (медиана-3), мгновенная vz, dExt, компенсация
+ *    переноса кисти (медианный сдвиг пяти пальцев).
  *
  * Модуль не зависит от DOM и MediaPipe — на вход идут простые объекты,
  * поэтому его можно гонять в Node на синтетических данных.
+ *
+ * Идея метрик и детектора тапов перенесена из проекта «Буки» (ZCode):
+ * js/hands.js и js/tap.js — см. docs/buki-sync.md.
  */
 
 import {
@@ -27,6 +33,14 @@ const swap = (label) => (label === 'Left' ? 'Right' : label === 'Right' ? 'Left'
 function emptyBits() {
   const side = () => ({ thumb: false, index: false, middle: false, ring: false, pinky: false });
   return { Left: side(), Right: side() };
+}
+
+/** Медиана трёх значений: одиночный выброс отбрасывается, фронт удара не растягивается. */
+function median3(values) {
+  if (!values.length) return 0;
+  if (values.length < 3) return values[values.length - 1];
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[1];
 }
 
 export class HandAnalyzer {
@@ -54,6 +68,8 @@ export class HandAnalyzer {
     this.bits = emptyBits();
     this.lastSeen = { Left: -Infinity, Right: -Infinity };
     this.lastRole = { Left: null, Right: null };
+    // История сырых точек по каждому пальцу для скоростей и dExt.
+    this.fingerState = { Left: {}, Right: {} };
   }
 
   /**
@@ -102,6 +118,7 @@ export class HandAnalyzer {
       if (gap > this.opts.missingResetMs) {
         this.smoothers[role].reset();
         this.bits[role] = emptyBits()[role];
+        this.fingerState[role] = {};
       }
       this.lastSeen[role] = tMs;
       this.lastRole[role] = det.rawLabel;
@@ -129,6 +146,16 @@ export class HandAnalyzer {
       const tips = {};
       for (const f of FINGER_NAMES) tips[f] = displayLandmarks[TIP_INDEX[f]];
 
+      const fingers = this.fingerMetrics(
+        role,
+        det.pts,
+        smooth,
+        extension,
+        handScale(smooth),
+        aspect,
+        tSec,
+      );
+
       out.hands[role] = {
         role,
         rawLabel: det.rawLabel,
@@ -139,11 +166,88 @@ export class HandAnalyzer {
         handScale: handScale(smooth),
         extension,
         extended,
+        fingers,
         tips,
         lastSeen: tMs,
       };
     }
 
+    return out;
+  }
+
+  /**
+   * Метрики движения пальцев по сырым точкам — вход детектора тапов v2.
+   *
+   *  - скорость кончика: |Δ|/dt, нормированная на масштаб кисти; берётся
+   *    медиана по 3 кадрам (антишум без размытия фронта удара);
+   *  - vz — скорость по z (к столу/от стола); величина — медианная,
+   *    направление в детекторе берётся мгновенное (vzRaw);
+   *  - компенсация переноса кисти: из Δ каждого пальца вычитается медианный
+   *    сдвиг всех пяти пальцев, поэтому удар одним пальцем не «зажигает»
+   *    неподвижных соседей, а перенос всей руки не даёт ложных тапов;
+   *  - dExt — скорость изменения выпрямленности (по сглаженной кисти).
+   */
+  fingerMetrics(role, rawPts, smoothPts, extension, scale, aspect, tSec) {
+    const state = this.fingerState[role];
+    const deltas = {};
+    const raws = {};
+    for (const f of FINGER_NAMES) {
+      const idx = TIP_INDEX[f];
+      const raw = rawPts[idx];
+      raws[f] = raw;
+      let st = state[f];
+      if (!st || tSec - st.t > 0.4) {
+        st = state[f] = { t: tSec, raw, spHist: [], vzHist: [], ext: null };
+      }
+      deltas[f] = {
+        dx: raw[0] - st.raw[0],
+        dy: raw[1] - st.raw[1],
+        dz: (raw[2] ?? 0) - (st.raw[2] ?? 0),
+      };
+    }
+
+    // Медианный сдвиг всей кисти за кадр (компенсация переноса).
+    const med5 = (key) => {
+      const arr = FINGER_NAMES.map((f) => deltas[f][key]).sort((a, b) => a - b);
+      return arr[Math.floor(arr.length / 2)];
+    };
+    const mx = med5('dx');
+    const my = med5('dy');
+    const mz = med5('dz');
+
+    const safeScale = Math.max(scale, 1e-3);
+    const out = {};
+    for (const f of FINGER_NAMES) {
+      const st = state[f];
+      const raw = raws[f];
+      const dt = Math.max(1e-3, tSec - st.t);
+      const ext = extension[f];
+      const d = deltas[f];
+      const relX = d.dx - mx;
+      const relY = d.dy - my;
+      const relZ = d.dz - mz;
+      const speedRaw = Math.hypot(relX, relY, relZ) / dt / safeScale;
+      const vzRaw = relZ / dt / safeScale;
+      st.spHist.push(speedRaw);
+      if (st.spHist.length > 3) st.spHist.shift();
+      st.vzHist.push(vzRaw);
+      if (st.vzHist.length > 3) st.vzHist.shift();
+      const dExt = st.ext == null ? null : (ext - st.ext) / dt;
+      out[f] = {
+        ext,
+        dExt,
+        tipSpeed: median3(st.spHist),
+        speedRaw,
+        vz: median3(st.vzHist),
+        vzRaw,
+        rawTip: raw,
+        // Позиция для сетки/оверлея: зеркальная, как на экране.
+        displayTip: { x: 1 - raw[0] / aspect, y: raw[1] },
+      };
+      st.t = tSec;
+      st.raw = raw;
+      st.ext = ext;
+    }
     return out;
   }
 }

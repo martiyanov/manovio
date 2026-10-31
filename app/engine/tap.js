@@ -1,131 +1,165 @@
 /**
- * Детектор "тапа" (нажатия пальцем по столу) по одной RGB-камере.
+ * Детектор тапов v2: конечный автомат ARM -> PEAK -> EMIT на каждый палец.
  *
- * Физика: палец приподнимается и опускается на стол. В кадре это выглядит
- * как быстрый "горб" по вертикали (y сначала уменьшается при подъёме,
- * затем быстро растёт при опускании). Глубины у одной камеры нет, поэтому
- * работаем с движением кончика пальца:
+ * Физика (перенесено из проекта «Буки» js/tap.js): палец бьёт по столу —
+ * кончик разгоняется вниз (по z к столу) и резко тормозит. Любой паттерн
+ * лишь «взводит» палец (ARM), эмиссия всегда одна — в момент торможения
+ * (EMIT), позиция события берётся по СЫРОЙ точке в этот момент.
  *
- *   refY = минимум y за последние windowMs (самая высокая точка)
- *   tap  = (y - refY) >= minDisplacement  И  скорость >= minSpeed
- *          И прошло не больше maxTapMs с момента refY
+ * Взвод возможен тремя способами:
+ *  - сгиб: dExt <= -порога при заметной скорости (аккордный режим);
+ *  - удар с ходом: скорость кончика >= strikeTh и движение вниз по z (vzRaw);
+ *  - вертикальный удар на месте: пик скорости по z >= zStrikeTh.
  *
- * После срабатывания нужно вернуться к верхней точке (гистерезис), чтобы
- * один тап не сработал дважды. Порог регулируется ползунком чувствительности.
+ * Почему так, а не «горб по y», как в v1: удар по столу — это прежде всего
+ * резкое торможение и движение по глубине, а перенос руки даёт похожий по y
+ * паттерн. Скорости считаются по сырым точкам с медианой-3 (pipeline.js),
+ * а перенос кисти компенсируется медианным сдвигом пяти пальцев — поэтому
+ * неподвижные соседи и движение всей руки не дают ложных тапов.
  *
- * Это эвристика, а не измерение глубины: в меню есть режим "задержка
- * взгляда/пальца" (dwell), который работает без тапов.
+ * Настройки порогов выведены в UI («чувствительность»); значения выверены
+ * e2e-симулятором (tests/engine.test.mjs).
  */
 
-const DEFAULT = {
-  minDisplacement: 0.055, // доля высоты кадра
-  maxTapMs: 420, // тап длиннее — это уже перенос руки
-  minSpeed: 0.9, // доля кадра в секунду
-  windowMs: 520,
-  cooldownMs: 180,
-  rearmRatio: 0.45, // вернуться ближе, чем на 45% от порога — снова готов
+const FINGERS = ['thumb', 'index', 'middle', 'ring', 'pinky'];
+
+const DEFAULT_TAP = {
+  dExtTh: 1.5, // порог сгиба, 1/с
+  tipSpeedTh: 2.5, // скорость кончика для «сгиба», размеров кисти/с
+  strikeTh: 4.0, // скорость удара с ходом, размеров кисти/с
+  vzTh: 1.0, // скорость по z к столу, размеров кисти/с
+  zStrikeTh: 2.0, // пик вертикальной скорости, размеров кисти/с
+  emitPeakTh: 2.8, // минимальный пик для эмиссии
+  armTimeoutMs: 250, // разогнались, но удара не вышло — это движение
+  refractoryMs: 180, // один палец не печатает чаще ~5 раз/с
+  missingResetMs: 200, // пропажа пальца дольше — старые скорости не в счёт
 };
 
 export class TapDetector {
   constructor(opts = {}) {
-    this.opts = { ...DEFAULT, ...opts };
-    this.tracks = new Map(); // key -> {samples:[{t,y,x}], armed, lastFire, refT, refY}
+    this.base = { ...DEFAULT_TAP, ...opts };
+    this.sensitivity = 1;
+    this.states = new Map();
+    this.#applySensitivity();
   }
 
   reset() {
-    this.tracks.clear();
-  }
-
-  setSensitivity(mult = 1) {
-    // Больше чувствительность -> меньше порог.
-    const m = Math.max(0.25, Math.min(3, mult));
-    this.opts.minDisplacement = DEFAULT.minDisplacement / m;
-    this.opts.minSpeed = DEFAULT.minSpeed / m;
+    this.states.clear();
   }
 
   /**
-   * @param {Array<{key:string, hand:string, finger:string, x:number, y:number, scale:number}>} samples
-   * @param {number} tMs
-   * @returns {Array<{hand:string, finger:string, x:number, y:number, strength:number, t:number}>}
+   * Чувствительность 1 — дефолт; >1 — ниже пороги (тапы ловятся легче),
+   * <1 — строже. Направление удара (vzTh) не масштабируется, чтобы не
+   * ловить возврат пальца.
    */
-  update(samples, tMs) {
+  setSensitivity(mult = 1) {
+    const m = Math.max(0.4, Math.min(2.5, Number(mult) || 1));
+    this.sensitivity = m;
+    this.#applySensitivity();
+  }
+
+  #applySensitivity() {
+    const m = this.sensitivity;
+    this.opts = {
+      ...this.base,
+      dExtTh: this.base.dExtTh / m,
+      tipSpeedTh: this.base.tipSpeedTh / m,
+      strikeTh: this.base.strikeTh / m,
+      emitPeakTh: this.base.emitPeakTh / m,
+      zStrikeTh: this.base.zStrikeTh / m,
+    };
+  }
+
+  /**
+   * @param {{Left: object|null, Right: object|null}} hands руки после HandAnalyzer
+   *   (нужен hand.fingers из pipeline.js; stale-руки пропускаем)
+   * @param {number} tMs монотонное время
+   * @returns {Array<{hand:string, finger:string, x:number, y:number, t:number, speed:number, vz:number}>}
+   *   x,y — в зеркальном (экранном) пространстве.
+   */
+  update(hands, tMs) {
     const events = [];
-    const seen = new Set();
-    for (const s of samples || []) {
-      seen.add(s.key);
-      const track = this.tracks.get(s.key) || {
-        samples: [],
-        armed: true,
-        lastFire: -Infinity,
-        refT: -Infinity,
-        refY: Infinity,
-        lastUpdate: -Infinity,
-      };
-      const buf = track.samples;
-      // Палец пропадал дольше 200 мс: старые точки ничего не говорят о
-      // текущей высоте, иначе возвращение руки ниже даст ложный тап.
-      if (buf.length && tMs - track.lastUpdate > 200) {
-        buf.length = 0;
-        track.armed = true;
-        track.refY = Infinity;
-        track.refT = -Infinity;
-      }
-      track.lastUpdate = tMs;
-      buf.push({ t: tMs, y: s.y, x: s.x });
-      while (buf.length && tMs - buf[0].t > this.opts.windowMs) buf.shift();
+    for (const role of ['Left', 'Right']) {
+      const hand = hands?.[role];
+      if (!hand || hand.stale || !hand.fingers) continue;
+      for (const finger of FINGERS) {
+        const m = hand.fingers[finger];
+        if (!m) continue;
 
-      // Самая высокая точка за окно (минимальный y).
-      let ref = buf[0];
-      for (const p of buf) if (p.y < ref.y) ref = p;
-      track.refY = ref.y;
-      track.refT = ref.t;
+        const key = `${role}:${finger}`;
+        let st = this.states.get(key);
+        if (!st) {
+          st = { arm: false, armT: 0, peak: 0, vzPeak: 0, lastFire: -Infinity, lastT: -Infinity, lastSpeed: 0 };
+          this.states.set(key, st);
+        }
 
-      const dy = s.y - ref.y;
-      const dtSec = Math.max(0.03, (tMs - ref.t) / 1000);
-      const speed = dy / dtSec;
-      const inCooldown = tMs - track.lastFire < this.opts.cooldownMs;
+        // Палец пропадал дольше 200 мс: скорость на возврате ничего не
+        // говорит о тапе, поэтому сбрасываем взвод и накопленный пик.
+        if (tMs - st.lastT > this.opts.missingResetMs) {
+          st.arm = false;
+          st.peak = 0;
+          st.vzPeak = 0;
+          st.lastSpeed = 0;
+        }
+        st.lastT = tMs;
 
-      if (!track.armed) {
-        if (dy < this.opts.minDisplacement * this.opts.rearmRatio) track.armed = true;
-      }
+        const speed = m.tipSpeed ?? 0;
+        const speedRaw = m.speedRaw ?? speed;
+        const vz = m.vz ?? 0;
+        const vzRaw = m.vzRaw ?? vz;
 
-      const recent = tMs - ref.t <= this.opts.maxTapMs;
-      if (track.armed && !inCooldown && recent && dy >= this.opts.minDisplacement && speed >= this.opts.minSpeed) {
-        track.armed = false;
-        track.lastFire = tMs;
-        events.push({
-          hand: s.hand,
-          finger: s.finger,
-          x: s.x,
-          y: s.y,
-          strength: Math.min(2, dy / this.opts.minDisplacement),
-          t: tMs,
-        });
-      }
+        // Величины — медианные (антишум), направление удара — мгновенное:
+        // медиана по z запаздывает и «пропускает» возврат пальца.
+        const calmPrev = st.lastSpeed < 1.2;
+        st.lastSpeed = speedRaw;
+        const curlArm =
+          calmPrev &&
+          vz >= -0.8 &&
+          m.dExt != null &&
+          m.dExt <= -this.opts.dExtTh &&
+          speed >= this.opts.tipSpeedTh;
+        const strikeArm = speed >= this.opts.strikeTh && vzRaw >= this.opts.vzTh;
+        const zArm = vz >= this.opts.zStrikeTh;
 
-      this.tracks.set(s.key, track);
-    }
-    // Пальцы, которых нет в этом кадре, не должны копить старые точки.
-    for (const [key, track] of this.tracks) {
-      if (!seen.has(key) && tMs - track.lastUpdate > 200) {
-        track.samples.length = 0;
-        track.armed = true;
-        track.refY = Infinity;
-        track.refT = -Infinity;
+        if (curlArm || strikeArm || zArm) {
+          st.arm = true;
+          st.armT = tMs;
+        }
+
+        const inRefractory = tMs - st.lastFire < this.opts.refractoryMs;
+        if (!st.arm) continue;
+
+        st.peak = Math.max(st.peak, speed);
+        st.vzPeak = Math.max(st.vzPeak, vz);
+
+        if (tMs - st.armT > this.opts.armTimeoutMs) {
+          // Разгон без торможения — перенос/движение, а не удар.
+          st.arm = false;
+          st.peak = 0;
+          st.vzPeak = 0;
+        } else if (
+          !inRefractory &&
+          (st.peak >= this.opts.emitPeakTh || st.vzPeak >= this.opts.zStrikeTh) &&
+          (speedRaw <= st.peak * 0.45 || speed <= st.peak * 0.4)
+        ) {
+          st.arm = false;
+          st.peak = 0;
+          st.vzPeak = 0;
+          st.lastFire = tMs;
+          const pos = m.displayTip ?? m.rawTip ?? m.tip;
+          events.push({
+            hand: role,
+            finger,
+            x: pos.x,
+            y: pos.y,
+            t: tMs,
+            speed,
+            vz,
+          });
+        }
       }
     }
     return events;
-  }
-
-  /** Отладочная "заполненность" каждого пальца 0..1 для индикатора. */
-  scores() {
-    const out = {};
-    for (const [key, track] of this.tracks) {
-      if (!track.samples.length) continue;
-      const last = track.samples[track.samples.length - 1];
-      out[key] = Math.max(0, Math.min(1, (last.y - track.refY) / this.opts.minDisplacement));
-    }
-    return out;
   }
 }
 
