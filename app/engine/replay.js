@@ -10,6 +10,7 @@
 import { HandAnalyzer } from './pipeline.js';
 import { TapDetector } from './tap.js';
 import { SplitKeyboard, QwertyResolver } from './qwerty.js';
+import { sheetCellFor } from './sheet.js';
 
 const FINGERS = ['thumb', 'index', 'middle', 'ring', 'pinky'];
 
@@ -47,11 +48,17 @@ export function replayRecording(meta, frames, opts = {}) {
   const tap = new TapDetector();
   const kb = new SplitKeyboard({ aspect });
   const profile = meta?.settings?.qwertyProfile;
-  if (profile?.version === 2) {
+  if (profile?.version === 3) {
     kb.setCalibration(profile);
     tap.applyTuning(profile.tuning);
   }
-  const resolver = new QwertyResolver(kb, { windowMs: meta?.settings?.qwertyComboMs ?? 80 });
+  const sheetMap = Array.isArray(meta?.settings?.sheetMap) && meta.settings.sheetMap.length === 9
+    ? meta.settings.sheetMap
+    : null;
+  const resolver = new QwertyResolver(
+    sheetMap ? { cellFor: (ev) => sheetCellFor(sheetMap, ev) } : kb,
+    { windowMs: meta?.settings?.qwertyComboMs ?? 80 },
+  );
 
   let text = '';
   let taps = 0;
@@ -104,6 +111,7 @@ export function replayRecording(meta, frames, opts = {}) {
 
   return {
     aspect,
+    sheetMap: Boolean(sheetMap),
     frames: withRaw.length,
     durationMs: withRaw.length ? withRaw[withRaw.length - 1].t - withRaw[0].t : 0,
     calibrated,
@@ -113,6 +121,6 @@ export function replayRecording(meta, frames, opts = {}) {
     text,
     raisedFrames,
     lastEvent,
-    hasProfile: Boolean(profile?.version === 2),
+    hasProfile: Boolean(profile?.version === 3),
   };
 }

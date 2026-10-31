@@ -218,6 +218,35 @@ try {
     fail('мастер калибровки не запустился', JSON.stringify(wizardStart));
   }
 
+  // Печатный лист: привязка по гомографии и тап в спроецированную клавишу.
+  const sheetTyped = await page.evaluate(async () => {
+    const { SHEET, homographyFromQuad, projectSheetKeys } = await import('/app/engine/sheet.js');
+    const src = SHEET.markers.map((m) => ({ x: m.x, y: m.y }));
+    const quad = [
+      { x: 0.2, y: 0.25 },
+      { x: 0.8, y: 0.25 },
+      { x: 0.8, y: 0.85 },
+      { x: 0.2, y: 0.85 },
+    ];
+    const map = homographyFromQuad(src, quad);
+    const applied = window.__tabletype.applySheet(map, 'smoke');
+    const key = projectSheetKeys(map).find((k) => k.key === 'а');
+    window.__tabletype.fireToken('clear', performance.now());
+    window.__tabletype.state.qwertyResolver.push({
+      hand: 'Left', finger: 'index', x: key.center.x, y: key.center.y, t: performance.now(), speed: 4,
+    });
+    window.__tabletype.processDetection({ landmarks: [], handedness: [] }, performance.now() + 200, 16 / 9);
+    return { applied, text: window.__tabletype.getText(), keys: projectSheetKeys(map).length };
+  });
+  await page.evaluate(() => {
+    document.querySelector('#btn-sheet-reset').click();
+  });
+  if (sheetTyped.applied && sheetTyped.text === 'а') {
+    pass('печатный лист: тап в спроецированную клавишу', `${sheetTyped.keys} клавиш`);
+  } else {
+    fail('печатный лист: тап не сработал', JSON.stringify(sheetTyped));
+  }
+
   // Для скриншота: показываем синтетические руки поверх секторов (presence
   // держит их 220 мс, поэтому снимок успевает застать).
   await page.evaluate(async () => {
@@ -324,6 +353,14 @@ try {
   else fail('настройки звука не найдены', JSON.stringify(soundUI));
   if (soundUI.played) pass('звук нажатия проигрывается');
   else fail('звук нажатия не проигрался', JSON.stringify(soundUI));
+
+  const sheetUI = await page.evaluate(() => ({
+    button: Boolean(document.querySelector('#btn-sheet')),
+    pdf: Boolean(document.querySelector('a[href*="tabletype-sheet-a4.pdf"]')),
+    status: document.querySelector('#sheet-status')?.textContent || '',
+  }));
+  if (sheetUI.button && sheetUI.pdf) pass('настройки листа на месте', sheetUI.status);
+  else fail('настройки листа не найдены', JSON.stringify(sheetUI));
 
   // Ошибки JS.
   const critical = consoleErrors.filter(

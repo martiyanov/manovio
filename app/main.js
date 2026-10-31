@@ -20,6 +20,8 @@ import { MouseMode } from './engine/mouse.js';
 import { MouseBridge } from './ui/mouse.js';
 import { ClickSound } from './ui/sound.js';
 import { normalizeOrientation, videoTransform, overlayTransform, ORIENTATION_LABELS } from './engine/orientation.js';
+import { SHEET, homographyFromQuad, applyHomography, projectSheetKeys, sheetCellFor, sheetMetrics } from './engine/sheet.js';
+import { detectSheetMarkers } from './engine/sheet-detect.js';
 import { demoFrames } from './engine/synth.js';
 import { drawOverlay, syncCanvas } from './ui/overlay.js';
 import { Panels } from './ui/panels.js';
@@ -46,6 +48,7 @@ const DEFAULT_SETTINGS = {
   qwertyComboMs: 80,
   cameraId: '',
   qwertyProfile: null,
+  sheetMap: null,
   tapCount: 0,
   lastTap: null,
   mouseEnabled: false,
@@ -84,6 +87,8 @@ const state = {
   wizard: null,
   wizardView: null,
   wizardMessage: '',
+  sheetPicking: null,
+  sheetMetrics: null,
   raisedNoticeAt: 0,
   cameraDevices: [],
   mouse: new MouseMode(),
@@ -159,7 +164,10 @@ function loadSettings() {
   merged.qwertyComboMs = clampNumber(merged.qwertyComboMs, 40, 150, 80);
   merged.cameraId = typeof merged.cameraId === 'string' ? merged.cameraId : '';
   merged.qwertyProfile = merged.qwertyProfile && typeof merged.qwertyProfile === 'object' ? merged.qwertyProfile : null;
-  if (merged.qwertyProfile && merged.qwertyProfile.version !== 2) merged.qwertyProfile = null;
+  if (merged.qwertyProfile && merged.qwertyProfile.version !== 3) merged.qwertyProfile = null;
+  if (!Array.isArray(merged.sheetMap) || merged.sheetMap.length !== 9 || !merged.sheetMap.every(Number.isFinite)) {
+    merged.sheetMap = null;
+  }
   merged.mouseEnabled = Boolean(merged.mouseEnabled);
   merged.mouseSens = clampNumber(merged.mouseSens, 100, 1500, 400);
   merged.mouseInvertX = Boolean(merged.mouseInvertX);
@@ -262,6 +270,7 @@ function syncSettingsUI() {
   $('out-sound-vol').textContent = Number(s.soundVolume).toFixed(2);
   $('set-sound-miss').checked = s.soundMiss;
   $('orient-select').value = s.orientation;
+  updateSheetUI();
   $('set-qwerty-relocate').value = s.qwertyRelocateMs / 1000;
   $('out-qwerty-relocate').textContent = (s.qwertyRelocateMs / 1000).toFixed(1);
   $('set-qwerty-combo').value = s.qwertyComboMs;
@@ -498,9 +507,154 @@ function updateMouseBadge() {
   }
 }
 
+function sheetActive() {
+  return Array.isArray(state.settings.sheetMap) && state.settings.sheetMap.length === 9;
+}
+
+/** Экранные координаты (0..1) -> внутренние display-координаты оверлея. */
+function screenToDisplay(x, y) {
+  switch (state.settings.orientation) {
+    case 'normal': return { x: 1 - x, y };
+    case 'flipY': return { x: 1 - x, y: 1 - y };
+    case 'rot180': return { x, y: 1 - y };
+    default: return { x, y };
+  }
+}
+
+function sheetKb() {
+  const map = state.settings.sheetMap;
+  if (!map) return null;
+  return { cellFor: (ev) => sheetCellFor(map, ev) };
+}
+
+function updateSheetUI() {
+  const status = $('sheet-status');
+  if (status) {
+    if (sheetActive()) {
+      const m = state.sheetMetrics || sheetMetrics(state.settings.sheetMap);
+      const pxmm = ((m.pxPerMmX + m.pxPerMmY) / 2) * (overlay.width || 1280);
+      status.textContent = `лист привязан · ${pxmm.toFixed(1)} px/мм · наклон ${m.skewDeg.toFixed(1)}° · перспектива ${(m.perspective * 100).toFixed(1)}%`;
+    } else {
+      status.textContent = 'лист не привязан';
+    }
+  }
+  const detect = $('btn-sheet-detect');
+  if (detect) detect.hidden = !state.sheetPicking;
+  const sheetBtn = $('btn-sheet');
+  if (sheetBtn) sheetBtn.textContent = state.sheetPicking ? 'лист: отмена' : 'лист';
+}
+
+function applySheet(map, source = 'вручную') {
+  if (!Array.isArray(map) || map.length !== 9 || !map.every(Number.isFinite)) return false;
+  state.settings.sheetMap = map;
+  state.sheetMetrics = sheetMetrics(map);
+  state.sheetPicking = null;
+  saveSettings();
+  updateSheetUI();
+  const m = state.sheetMetrics;
+  panels.setLast([], `лист привязан (${source}): ${((m.pxPerMmX + m.pxPerMmY) / 2 * (overlay.width || 1280)).toFixed(1)} px/мм, наклон ${m.skewDeg.toFixed(1)}°`);
+  addEffect('ЛИСТ', 0.5, 0.22, 'ok');
+  return true;
+}
+
+function detectSheetFromVideo() {
+  const v = $('video');
+  if (!v || !v.videoWidth) return false;
+  try {
+    const w = 320;
+    const h = Math.max(180, Math.round((320 * v.videoHeight) / v.videoWidth));
+    const cv = document.createElement('canvas');
+    cv.width = w;
+    cv.height = h;
+    const ctx = cv.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(v, 0, 0, w, h);
+    const data = ctx.getImageData(0, 0, w, h).data;
+    const gray = new Uint8Array(w * h);
+    for (let i = 0; i < gray.length; i++) {
+      gray[i] = (data[i * 4] * 0.299 + data[i * 4 + 1] * 0.587 + data[i * 4 + 2] * 0.114) | 0;
+    }
+    const found = detectSheetMarkers(gray, w, h);
+    if (!found || found.length !== 4) return false;
+    // сырой кадр -> display (x зеркалится)
+    const display = found.map((p) => ({ x: 1 - p.x, y: p.y }));
+    const src = SHEET.markers.map((m) => ({ x: m.x, y: m.y }));
+    const map = homographyFromQuad(src, display);
+    if (!map) return false;
+    // остаточная ошибка: предсказанные маркеры должны совпасть с найденными
+    let err = 0;
+    for (let i = 0; i < 4; i++) {
+      const p = applyHomography(map, src[i]);
+      err += Math.hypot(p.x - display[i].x, p.y - display[i].y);
+    }
+    if (err / 4 > 0.04) return false;
+    return applySheet(map, 'авто');
+  } catch (err) {
+    console.warn('[TableType] sheet detect', err);
+    return false;
+  }
+}
+
+function startSheetPicking() {
+  if (state.demo) stopDemo();
+  if (state.mode !== 'qwerty') setMode('qwerty');
+  if (state.wizard) {
+    state.wizard.cancel();
+    state.wizard = null;
+    state.wizardView = null;
+  }
+  state.sheetPicking = { points: [] };
+  updateSheetUI();
+  panels.hideBanner();
+  panels.setLast([], 'привязка листа: нажмите 4 чёрных маркера по углам (1→2→3→4) или «найти маркеры»');
+  detectSheetFromVideo();
+}
+
+function cancelSheetPicking() {
+  state.sheetPicking = null;
+  updateSheetUI();
+  panels.setLast([], 'привязка листа отменена');
+}
+
+function pickSheetPoint(point) {
+  if (!state.sheetPicking) return;
+  state.sheetPicking.points.push(point);
+  addEffect(String(state.sheetPicking.points.length), point.x, point.y, 'ok');
+  if (state.sheetPicking.points.length < 4) {
+    panels.setLast([], `маркер ${state.sheetPicking.points.length}/4 — нажмите следующий`);
+    return;
+  }
+  const src = SHEET.markers.map((m) => ({ x: m.x, y: m.y }));
+  const map = homographyFromQuad(src, state.sheetPicking.points);
+  if (!map || !applySheet(map, 'по кликам')) {
+    state.sheetPicking = null;
+    updateSheetUI();
+    panels.showBanner('Не удалось привязать лист', 'Проверьте порядок маркеров: 1 — верхний левый, 2 — верхний правый, 3 — нижний правый, 4 — нижний левый.');
+  }
+}
+
+function sheetView() {
+  if (!sheetActive()) return null;
+  const map = state.settings.sheetMap;
+  const keys = projectSheetKeys(map);
+  const hot = new Set();
+  for (const role of ['Left', 'Right']) {
+    const hand = state.hands?.[role];
+    if (!hand) continue;
+    for (const finger of ['thumb', 'index', 'middle', 'ring', 'pinky']) {
+      const tip = hand.tips?.[finger];
+      if (!tip) continue;
+      const cell = sheetCellFor(map, { x: tip.x, y: tip.y, finger });
+      if (cell) hot.add(cell.colId);
+    }
+  }
+  return { keys, hot, metrics: state.sheetMetrics || sheetMetrics(map) };
+}
+
 function processQwerty(hands, tMs) {
   const kb = state.qwerty;
   kb.aspect = state.aspect;
+  const sheet = sheetActive();
+  if (sheet) state.qwertyResolver.kb = sheetKb();
 
   // Мастер калибровки: в это время тапы идут в мастер, а не в текст.
   if (state.wizard) {
@@ -583,10 +737,16 @@ function processQwerty(hands, tMs) {
     // смещаются, и клавиши не должны ехать за ними.
     kb.freeze(tMs);
     for (const tap of printTaps) {
-      const side = tap.hand === 'Right' ? 'R' : 'L';
-      const st = state.qwertyStatus.sides[side];
-      if (!st?.ready || st.misaligned) {
-        addEffect('клавиатура не на месте', tap.x, tap.y, 'error');
+      if (!sheet) {
+        const side = tap.hand === 'Right' ? 'R' : 'L';
+        const st = state.qwertyStatus.sides[side];
+        if (!st?.ready || st.misaligned) {
+          addEffect('клавиатура не на месте', tap.x, tap.y, 'error');
+          state.sound.play('miss');
+          continue;
+        }
+      } else if (!sheetCellFor(state.settings.sheetMap, tap)) {
+        addEffect('мимо листа', tap.x, tap.y, 'error');
         state.sound.play('miss');
         continue;
       }
@@ -619,7 +779,7 @@ function applyQwertyResult(res, tMs) {
 
 /** Геометрия и подсветка клавиш под текущими пальцами — для оверлея. */
 function qwertyView() {
-  if (state.mode !== 'qwerty' || !state.qwerty) return null;
+  if (state.mode !== 'qwerty' || !state.qwerty || sheetActive()) return null;
   const kb = state.qwerty;
   kb.aspect = state.aspect;
   const sectors = kb.sectors();
@@ -996,6 +1156,7 @@ function onVideoReady() {
   stage.style.aspectRatio = `${w} / ${h}`;
   syncCanvas(overlay, state.aspect);
   panels.hideStageHint();
+  updateSheetUI();
 }
 
 async function refreshCameraSelect() {
@@ -1167,6 +1328,8 @@ function draw(now) {
     hands: state.hands,
     grid: state.grid,
     qwerty: qwertyView(),
+    sheet: sheetView(),
+    sheetPick: state.sheetPicking ? { points: state.sheetPicking.points.slice() } : null,
     orientation: state.settings.orientation,
     wizard: state.wizardView,
     mouse: state.mouse.active ? state.mouse : null,
@@ -1337,6 +1500,28 @@ function bindUI() {
     state.settings.mouseInvertY = event.target.checked;
     state.mouse.invertY = event.target.checked;
     saveSettings();
+  });
+  $('btn-sheet').addEventListener('click', () => (state.sheetPicking ? cancelSheetPicking() : startSheetPicking()));
+  $('btn-sheet-detect').addEventListener('click', () => {
+    if (!state.sheetPicking) return;
+    if (!detectSheetFromVideo()) {
+      panels.showBanner('Маркеры не найдены', 'Распечатайте лист на 100% и положите целиком в кадр. Можно указать маркеры 1–4 вручную.');
+    }
+  });
+  $('btn-sheet-reset').addEventListener('click', () => {
+    state.settings.sheetMap = null;
+    state.sheetMetrics = null;
+    state.sheetPicking = null;
+    saveSettings();
+    updateSheetUI();
+    panels.setLast([], 'привязка листа сброшена — клавиатура снова «по руке»');
+  });
+  stage.addEventListener('click', (event) => {
+    if (!state.sheetPicking) return;
+    const rect = stage.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const p = screenToDisplay((event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height);
+    pickSheetPoint(p);
   });
   $('orient-select').addEventListener('change', (event) => {
     state.settings.orientation = normalizeOrientation(event.target.value);
@@ -1568,6 +1753,8 @@ function init() {
   if (state.mode === 'grid') panels.setMode('grid');
 
   state.mouseBridge.onStatus = () => updateMouseBadge();
+  state.sheetMetrics = sheetActive() ? sheetMetrics(state.settings.sheetMap) : null;
+  updateSheetUI();
   if (state.settings.mouseEnabled) state.mouseBridge.connect();
   updateMouseBadge();
 
@@ -1599,6 +1786,9 @@ function init() {
     getMouse: () => state.mouse,
     getMouseBridge: () => state.mouseBridge,
     getSound: () => state.sound,
+    getSheet: () => ({ map: state.settings.sheetMap, metrics: state.sheetMetrics }),
+    applySheet,
+    startSheetPicking,
     refreshCameraSelect,
     restartCamera,
   };

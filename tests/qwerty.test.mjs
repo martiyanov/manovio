@@ -307,10 +307,11 @@ test('qwerty: сектора широкие и смежные — соседни
 test('qwerty: профиль калибровки сдвигает центры клавиш', () => {
   const kb = new SplitKeyboard();
   kb.calibrate(makeHands());
-  const point = kb.pointFor('L', 0, 0);
-  assert.ok(point, 'точка в координатах ладони');
-  kb.setCalibration({ version: 2, rows: {}, keys: { 'L:index:0:1': { f: 0, l: 0 } } });
-  const cell = kb.cellFor({ hand: 'Left', finger: 'index', x: point.x, y: point.y });
-  assert.ok(cell, 'клавиша найдена');
-  assert.equal(cell.key, 'а', 'тап в выученный центр «а»');
+  const sectors = kb.sectors();
+  const cell = cellOf(sectors, 'L', 'index', 0, 1);
+  const proj = kb.project({ hand: 'Left', finger: 'index', x: cell.center.x, y: cell.center.y });
+  kb.setCalibration({ version: 3, rows: {}, keys: { 'L:index:0:1': { r: proj.r, theta: proj.theta } } });
+  const mapped = kb.cellFor({ hand: 'Left', finger: 'index', x: cell.center.x, y: cell.center.y });
+  assert.ok(mapped, 'клавиша найдена');
+  assert.equal(mapped.key, 'а', 'тап в выученный центр «а»');
 });

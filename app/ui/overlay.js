@@ -33,6 +33,75 @@ const BIT_LABELS = ['большой', 'указательный', 'средни�
 let ORIENTATION = 'mirror';
 
 /** Текст поверх перевёрнутого/зеркального оверлея — контр-трансформация. */
+function drawSheet(ctx, s, w, h, k) {
+  const sheet = s.sheet;
+  if (!sheet) return;
+  const hot = sheet.hot || new Set();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const key of sheet.keys) {
+    const pts = key.corners.map((p) => [p.x * w, p.y * h]);
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath();
+    const active = hot.has(key.id);
+    ctx.fillStyle = active ? 'rgba(34, 211, 238, 0.32)' : 'rgba(13, 23, 38, 0.55)';
+    ctx.fill();
+    ctx.lineWidth = (active ? 2.4 : 1.1) * k;
+    ctx.strokeStyle = active ? COLORS.accent : 'rgba(148, 163, 184, 0.45)';
+    ctx.stroke();
+    const cx = key.center.x * w;
+    const cy = key.center.y * h;
+    const fontSize = Math.max(9, Math.min(26 * k, Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]) * 0.34));
+    ctx.font = `600 ${fontSize}px ${FONT}`;
+    ctx.fillStyle = active ? '#ffffff' : COLORS.text;
+    drawTextUpright(ctx, key.label, cx, cy);
+  }
+}
+
+function drawSheetPick(ctx, pick, w, h, k) {
+  const cardW = Math.min(720 * k, w * 0.88);
+  const cardH = 112 * k;
+  const x = (w - cardW) / 2;
+  const y = 14 * k;
+  ctx.save();
+  roundRect(ctx, x, y, cardW, cardH, 14 * k);
+  ctx.fillStyle = COLORS.card;
+  ctx.fill();
+  ctx.lineWidth = 1.6 * k;
+  ctx.strokeStyle = COLORS.accent;
+  ctx.stroke();
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = COLORS.accent;
+  ctx.font = `800 ${Math.max(10, 13 * k)}px ${FONT}`;
+  ctx.fillText(`Привязка листа · ${pick.points.length}/4`, x + 18 * k, y + 12 * k);
+  ctx.fillStyle = COLORS.text;
+  ctx.font = `500 ${Math.max(9, 11.5 * k)}px ${FONT}`;
+  ctx.fillText('Нажмите 4 чёрных маркера: 1 — верхний левый, 2 — верхний правый, 3 — нижний правый, 4 — нижний левый.', x + 18 * k, y + 38 * k);
+  ctx.fillStyle = COLORS.muted;
+  ctx.font = `500 ${Math.max(9, 10.5 * k)}px ${FONT}`;
+  ctx.fillText('Либо распечатайте лист, положите в кадр и нажмите «найти маркеры». Печать 100%, без масштабирования.', x + 18 * k, y + 58 * k);
+  pick.points.forEach((p, i) => {
+    ctx.beginPath();
+    ctx.arc(p.x * w, p.y * h, 13 * k, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(34, 211, 238, 0.5)';
+    ctx.fill();
+    ctx.strokeStyle = COLORS.accent;
+    ctx.lineWidth = 2 * k;
+    ctx.stroke();
+    ctx.fillStyle = '#04121c';
+    ctx.font = `800 ${Math.max(9, 11 * k)}px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    drawTextUpright(ctx, String(i + 1), p.x * w, p.y * h);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+  });
+  ctx.restore();
+}
+
 function drawTextUpright(ctx, text, x, y) {
   const inverse = labelInverse(ORIENTATION);
   if (inverse === 'none') {
@@ -538,7 +607,10 @@ export function drawOverlay(canvas, s) {
   ctx.clearRect(0, 0, w, h);
 
   if (s.mode === 'grid') drawGrid(ctx, s, w, h);
-  else if (s.mode === 'qwerty') drawQwerty(ctx, s, w, h, k);
+  else if (s.mode === 'qwerty') {
+    if (s.sheet) drawSheet(ctx, s, w, h, k);
+    else drawQwerty(ctx, s, w, h, k);
+  }
   for (const role of ROLES) {
     const hand = s.hands?.[role];
     if (hand) drawHand(ctx, hand, s.showSkeleton, { w, h, k });
@@ -546,6 +618,7 @@ export function drawOverlay(canvas, s) {
   if (s.mode === 'grid') drawPointer(ctx, s, w, h, k);
   else if (s.mode === 'chord') drawChordCard(ctx, s, w, h, k);
   if (s.mouse) drawMousePointer(ctx, s, w, h, k);
+  if (s.sheetPick) drawSheetPick(ctx, s.sheetPick, w, h, k);
   if (s.wizard) drawWizardCard(ctx, s.wizard, w, h, k);
   drawEffects(ctx, s, w, h, k);
 }

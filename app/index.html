@@ -61,6 +61,8 @@
             <button type="button" class="btn btn-accent" id="btn-demo">▶ демо без камеры</button>
             <button type="button" class="btn" id="btn-calibrate">мастер калибровки</button>
             <button type="button" class="btn" id="btn-wizard-skip" hidden>пропустить</button>
+            <button type="button" class="btn" id="btn-sheet">лист</button>
+            <button type="button" class="btn" id="btn-sheet-detect" hidden>найти маркеры</button>
             <button type="button" class="btn" id="btn-swap" title="Поменять руки (если Л и П перепутаны)">Л↔П</button>
             <button type="button" class="btn" id="btn-record"><span class="rec-dot"></span>запись</button>
             <button type="button" class="btn" id="btn-export" disabled>⬇ данные</button>
@@ -169,6 +171,14 @@
               правые безымянный+мизинец — «?».
             </p>
             <button type="button" class="btn" id="btn-calib-reset">сбросить профиль калибровки</button>
+            <p class="muted small" style="margin-top:10px">
+              Печатный лист: <a href="/docs/print/tabletype-sheet-a4.pdf" target="_blank" rel="noopener">tabletype-sheet-a4.pdf</a> —
+              A4 landscape, печать 100%. Положите под руки и нажмите «лист» под видео.
+            </p>
+            <div class="setting-row">
+              <span>лист: <b id="sheet-status">лист не привязан</b></span>
+            </div>
+            <button type="button" class="btn" id="btn-sheet-reset">сбросить привязку листа</button>
           </section>
 
           <section class="settings-block">

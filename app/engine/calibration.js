@@ -245,9 +245,9 @@ export class CalibrationWizard {
       const proj = this.kb.project(tap);
       if (!proj) continue;
       if (target.kind === 'row') {
-        this.rows.push({ side: target.side, finger: target.finger, row: target.row, f: proj.f });
+        this.rows.push({ side: target.side, finger: target.finger, row: target.row, r: proj.r });
       } else {
-        this.keys.push({ id: target.id, f: proj.f, l: proj.l });
+        this.keys.push({ id: target.id, r: proj.r, theta: proj.theta });
       }
       this.samples.push({
         peak: tap.peak ?? tap.speed ?? 0,
@@ -337,9 +337,9 @@ export class CalibrationWizard {
     // Недостающие ряды берём из текущей геометрии кисти.
     const rows = { L: [], R: [] };
     for (const side of SIDES) {
-      const defaults = this.kb.defaultRows ? this.kb.defaultRows(side) : [0.55, 0, -0.55];
+      const defaults = this.kb.defaultRows ? this.kb.defaultRows(side) : [2.5, 1.9, 1.3];
       const learned = [0, 1, 2].map((row) => {
-        const vals = this.rows.filter((r) => r.side === side && r.row === row).map((r) => r.f);
+        const vals = this.rows.filter((r) => r.side === side && r.row === row).map((r) => r.r);
         if (!vals.length) return defaults[row] ?? 0;
         return vals.reduce((sum, v) => sum + v, 0) / vals.length;
       });
@@ -350,21 +350,21 @@ export class CalibrationWizard {
     // секторов под калибровку».
     const keyAgg = new Map();
     for (const k of this.keys) {
-      if (!keyAgg.has(k.id)) keyAgg.set(k.id, { f: [], l: [] });
-      keyAgg.get(k.id).f.push(k.f);
-      keyAgg.get(k.id).l.push(k.l);
+      if (!keyAgg.has(k.id)) keyAgg.set(k.id, { r: [], theta: [] });
+      keyAgg.get(k.id).r.push(k.r);
+      keyAgg.get(k.id).theta.push(k.theta);
     }
     const keys = {};
-    for (const [id, { f, l }] of keyAgg) {
+    for (const [id, { r, theta }] of keyAgg) {
       keys[id] = {
-        f: f.reduce((sum, v) => sum + v, 0) / f.length,
-        l: l.reduce((sum, v) => sum + v, 0) / l.length,
+        r: r.reduce((sum, v) => sum + v, 0) / r.length,
+        theta: theta.reduce((sum, v) => sum + v, 0) / theta.length,
       };
     }
 
     const tuning = this.detector?.tuneFromSamples(this.samples) || null;
     return {
-      version: 2,
+      version: 3,
       rows,
       keys,
       tuning,

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<title>TableType — печатный лист калибровки A4</title>
+<style>
+  @page { size: A4 landscape; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #fff; color: #111; font-family: -apple-system, "Helvetica Neue", Arial, sans-serif; }
+  .page { position: relative; width: 297mm; height: 210mm; page-break-after: always; overflow: hidden; background: #fff; }
+  .page:last-child { page-break-after: auto; }
+  .title { position: absolute; left: 40mm; top: 7mm; font-size: 6mm; font-weight: 800; letter-spacing: 0.2mm; }
+  .subtitle { position: absolute; left: 40mm; top: 15mm; font-size: 3.1mm; color: #333; }
+  .arrow { position: absolute; left: 210mm; top: 8mm; font-size: 4mm; font-weight: 700; }
+  .marker { position: absolute; width: 20mm; height: 20mm; background: #000; display: flex; align-items: center; justify-content: center; }
+  .marker span { color: #fff; font-size: 6mm; font-weight: 800; }
+  .key { position: absolute; border: 0.25mm solid #222; font-size: 4.2mm; display: flex; align-items: center; justify-content: center; }
+  .key.thumb { font-size: 2.6mm; }
+  .half-label { position: absolute; top: 64mm; font-size: 3mm; color: #555; }
+  .ruler { position: absolute; left: 46.5mm; top: 195mm; width: 100mm; height: 0.6mm; background: #000; }
+  .ruler::after { content: "100 мм — проверка масштаба"; position: absolute; left: 0; top: 1.5mm; font-size: 2.6mm; }
+  .ruler-tick { position: absolute; top: 193mm; width: 0.3mm; height: 4mm; background: #000; }
+  .note { position: absolute; left: 46.5mm; top: 185mm; font-size: 2.8mm; color: #444; }
+  .gline { position: absolute; background: #999; }
+  .grid-title { position: absolute; left: 20mm; top: 100mm; font-size: 5mm; font-weight: 800; }
+  .grid-note { position: absolute; left: 20mm; top: 110mm; font-size: 3mm; color: #333; }
+</style>
+</head>
+<body>
+<section class="page">
+  <div class="title">TableType · печатный лист калибровки</div>
+  <div class="subtitle">Печать 100% (Actual size), A4 landscape, без полей. Верх листа — ОТ СЕБЯ (к монитору).</div>
+  <div class="arrow">↑ этот край — от себя</div>
+  <div class="marker" style="left:10mm;top:10mm"><span>1</span></div>
+<div class="marker" style="left:267mm;top:10mm"><span>2</span></div>
+<div class="marker" style="left:267mm;top:180mm"><span>3</span></div>
+<div class="marker" style="left:10mm;top:180mm"><span>4</span></div>
+  <div class="half-label" style="left:46.5mm">левая рука</div>
+  <div class="half-label" style="left:160.5mm">правая рука</div>
+  <div class="key" style="left:46.5mm;top:70mm;width:15mm;height:15mm">х</div>
+<div class="key" style="left:46.5mm;top:85mm;width:15mm;height:15mm">э</div>
+<div class="key" style="left:46.5mm;top:100mm;width:15mm;height:15mm">ъ</div>
+<div class="key" style="left:61.5mm;top:70mm;width:15mm;height:15mm">й</div>
+<div class="key" style="left:61.5mm;top:85mm;width:15mm;height:15mm">ф</div>
+<div class="key" style="left:61.5mm;top:100mm;width:15mm;height:15mm">я</div>
+<div class="key" style="left:76.5mm;top:70mm;width:15mm;height:15mm">ц</div>
+<div class="key" style="left:76.5mm;top:85mm;width:15mm;height:15mm">ы</div>
+<div class="key" style="left:76.5mm;top:100mm;width:15mm;height:15mm">ч</div>
+<div class="key" style="left:91.5mm;top:70mm;width:15mm;height:15mm">у</div>
+<div class="key" style="left:91.5mm;top:85mm;width:15mm;height:15mm">в</div>
+<div class="key" style="left:91.5mm;top:100mm;width:15mm;height:15mm">с</div>
+<div class="key" style="left:106.5mm;top:70mm;width:15mm;height:15mm">к</div>
+<div class="key" style="left:106.5mm;top:85mm;width:15mm;height:15mm">а</div>
+<div class="key" style="left:106.5mm;top:100mm;width:15mm;height:15mm">м</div>
+<div class="key" style="left:121.5mm;top:70mm;width:15mm;height:15mm">е</div>
+<div class="key" style="left:121.5mm;top:85mm;width:15mm;height:15mm">п</div>
+<div class="key" style="left:121.5mm;top:100mm;width:15mm;height:15mm">и</div>
+<div class="key thumb" style="left:65.5mm;top:132.5mm;width:16mm;height:16mm">⇧</div>
+<div class="key thumb" style="left:83.5mm;top:132.5mm;width:16mm;height:16mm">␣</div>
+<div class="key thumb" style="left:101.5mm;top:132.5mm;width:16mm;height:16mm">⌫</div>
+<div class="key" style="left:160.5mm;top:70mm;width:15mm;height:15mm">.</div>
+<div class="key" style="left:160.5mm;top:85mm;width:15mm;height:15mm">,</div>
+<div class="key" style="left:160.5mm;top:100mm;width:15mm;height:15mm">?</div>
+<div class="key" style="left:175.5mm;top:70mm;width:15mm;height:15mm">з</div>
+<div class="key" style="left:175.5mm;top:85mm;width:15mm;height:15mm">ж</div>
+<div class="key" style="left:175.5mm;top:100mm;width:15mm;height:15mm">ё</div>
+<div class="key" style="left:190.5mm;top:70mm;width:15mm;height:15mm">щ</div>
+<div class="key" style="left:190.5mm;top:85mm;width:15mm;height:15mm">д</div>
+<div class="key" style="left:190.5mm;top:100mm;width:15mm;height:15mm">ю</div>
+<div class="key" style="left:205.5mm;top:70mm;width:15mm;height:15mm">ш</div>
+<div class="key" style="left:205.5mm;top:85mm;width:15mm;height:15mm">л</div>
+<div class="key" style="left:205.5mm;top:100mm;width:15mm;height:15mm">б</div>
+<div class="key" style="left:220.5mm;top:70mm;width:15mm;height:15mm">г</div>
+<div class="key" style="left:220.5mm;top:85mm;width:15mm;height:15mm">о</div>
+<div class="key" style="left:220.5mm;top:100mm;width:15mm;height:15mm">ь</div>
+<div class="key" style="left:235.5mm;top:70mm;width:15mm;height:15mm">н</div>
+<div class="key" style="left:235.5mm;top:85mm;width:15mm;height:15mm">р</div>
+<div class="key" style="left:235.5mm;top:100mm;width:15mm;height:15mm">т</div>
+<div class="key thumb" style="left:179.5mm;top:132.5mm;width:16mm;height:16mm">ЯЗ</div>
+<div class="key thumb" style="left:197.5mm;top:132.5mm;width:16mm;height:16mm">␣</div>
+<div class="key thumb" style="left:215.5mm;top:132.5mm;width:16mm;height:16mm">⏎</div>
+  <div class="ruler"></div>
+  <div class="ruler-tick" style="left:46.5mm"></div>
+  <div class="ruler-tick" style="left:96.5mm"></div>
+  <div class="ruler-tick" style="left:146.5mm"></div>
+  <div class="note">Положите лист на стол, накройте руками. В приложении нажмите «привязать лист» и укажите маркеры 1–4 (или нажмите «найти маркеры»).</div>
+</section>
+<section class="page">
+  <div class="title">TableType · калибровочная сетка 20 мм</div>
+  <div class="subtitle">Для проверки масштаба и наклона стола. Печать 100%, A4 landscape.</div>
+  <div class="marker" style="left:10mm;top:10mm"><span>1</span></div>
+<div class="marker" style="left:267mm;top:10mm"><span>2</span></div>
+<div class="marker" style="left:267mm;top:180mm"><span>3</span></div>
+<div class="marker" style="left:10mm;top:180mm"><span>4</span></div>
+  <div class="gline" style="left:48.5mm;top:5mm;width:0.2mm;height:200mm"></div>
+<div class="gline" style="left:48.5mm;top:5mm;width:200mm;height:0.2mm"></div>
+<div class="gline" style="left:68.5mm;top:5mm;width:0.2mm;height:200mm"></div>
+<div class="gline" style="left:48.5mm;top:25mm;width:200mm;height:0.2mm"></div>
+<div class="gline" style="left:88.5mm;top:5mm;width:0.2mm;height:200mm"></div>
+<div class="gline" style="left:48.5mm;top:45mm;width:200mm;height:0.2mm"></div>
+<div class="gline" style="left:108.5mm;top:5mm;width:0.2mm;height:200mm"></div>
+<div class="gline" style="left:48.5mm;top:65mm;width:200mm;height:0.2mm"></div>
+<div class="gline" style="left:128.5mm;top:5mm;width:0.2mm;height:200mm"></div>
+<div class="gline" style="left:48.5mm;top:85mm;width:200mm;height:0.2mm"></div>
+<div class="gline" style="left:148.5mm;top:5mm;width:0.2mm;height:200mm"></div>
+<div class="gline" style="left:48.5mm;top:105mm;width:200mm;height:0.2mm"></div>
+<div class="gline" style="left:168.5mm;top:5mm;width:0.2mm;height:200mm"></div>
+<div class="gline" style="left:48.5mm;top:125mm;width:200mm;height:0.2mm"></div>
+<div class="gline" style="left:188.5mm;top:5mm;width:0.2mm;height:200mm"></div>
+<div class="gline" style="left:48.5mm;top:145mm;width:200mm;height:0.2mm"></div>
+<div class="gline" style="left:208.5mm;top:5mm;width:0.2mm;height:200mm"></div>
+<div class="gline" style="left:48.5mm;top:165mm;width:200mm;height:0.2mm"></div>
+<div class="gline" style="left:228.5mm;top:5mm;width:0.2mm;height:200mm"></div>
+<div class="gline" style="left:48.5mm;top:185mm;width:200mm;height:0.2mm"></div>
+<div class="gline" style="left:248.5mm;top:5mm;width:0.2mm;height:200mm"></div>
+<div class="gline" style="left:48.5mm;top:205mm;width:200mm;height:0.2mm"></div>
+  <div class="grid-title" style="left:48.5mm;top:1mm;font-size:3mm">10 × 10 клеток по 20 мм</div>
+  <div class="ruler" style="left:48.5mm;top:208mm;width:100mm;height:0.5mm"></div>
+</section>
+</body>
+</html>
