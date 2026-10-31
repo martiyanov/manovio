@@ -16,30 +16,74 @@ export const SHEET = {
   widthMm: 297, // A4 landscape
   heightMm: 210,
   markerSizeMm: 20,
-  // центры маркеров
   markers: [
     { id: 'TL', x: 20, y: 20 },
     { id: 'TR', x: 277, y: 20 },
     { id: 'BR', x: 277, y: 190 },
     { id: 'BL', x: 20, y: 190 },
   ],
-  keySizeMm: 15,
-  hands: {
-    L: { x0: 46.5, y0: 70 },
-    R: { x0: 160.5, y0: 70 },
+  // Веер клавиатуры: те же усечённые сектора, что на экране.
+  fan: {
+    rowGapMm: 15,
+    homeRadiusMm: 82,
+    // углы колонок outer -> inner (радианы от направления «вперёд»)
+    angles: [-0.5, -0.3, -0.1, 0.1, 0.3, 0.5],
+    origin: {
+      L: { x: 85, y: 178 },
+      R: { x: 212, y: 178 },
+    },
+    thumbRadiusMm: 8,
+    thumbOffsetXMm: 20,
+    thumbOffsetYMm: 16,
   },
-  thumbY0: 118,
-  thumbSizeMm: 16,
-  thumbSpacingMm: 18,
+  // совместимость с печатью/старыми полями
+  keySizeMm: 15,
 };
 
+function fanPoint(side, r, theta) {
+  const origin = SHEET.fan.origin[side];
+  const mirror = side === 'R' ? -1 : 1;
+  return {
+    x: origin.x + mirror * r * Math.sin(theta),
+    y: origin.y - r * Math.cos(theta),
+  };
+}
+
+function fanCorners(side, r0, r1, t0, t1) {
+  return [
+    fanPoint(side, r0, t0),
+    fanPoint(side, r0, t1),
+    fanPoint(side, r1, t1),
+    fanPoint(side, r1, t0),
+  ];
+}
+
 function handKeys(side) {
-  const { x0, y0 } = SHEET.hands[side];
+  const fan = SHEET.fan;
+  const angles = fan.angles;
+  const thetaEdges = [angles[0] - (angles[1] - angles[0]) / 2];
+  for (let i = 1; i < angles.length; i++) thetaEdges.push((angles[i - 1] + angles[i]) / 2);
+  thetaEdges.push(angles[angles.length - 1] + (angles[angles.length - 1] - angles[angles.length - 2]) / 2);
+
+  const home = fan.homeRadiusMm;
+  const gap = fan.rowGapMm;
+  const rowR = [home + gap, home, home - gap];
+  const rEdges = [
+    rowR[0] + gap / 2,
+    (rowR[0] + rowR[1]) / 2,
+    (rowR[1] + rowR[2]) / 2,
+    rowR[2] - gap / 2,
+  ];
+
   const keys = [];
   QWERTY_LAYOUT[side].forEach((col, c) => {
     col.keys.forEach((key, row) => {
-      const x = x0 + c * SHEET.keySizeMm;
-      const y = y0 + row * SHEET.keySizeMm;
+      const corners = fanCorners(side, rEdges[row], rEdges[row + 1], thetaEdges[c], thetaEdges[c + 1]);
+      const center = fanPoint(
+        side,
+        (rEdges[row] + rEdges[row + 1]) / 2,
+        (thetaEdges[c] + thetaEdges[c + 1]) / 2,
+      );
       keys.push({
         id: `${side}:${col.finger}:${col.extra}:${row}`,
         kind: 'key',
@@ -49,19 +93,24 @@ function handKeys(side) {
         row,
         key,
         label: key,
-        x,
-        y,
-        w: SHEET.keySizeMm,
-        h: SHEET.keySizeMm,
-        cx: x + SHEET.keySizeMm / 2,
-        cy: y + SHEET.keySizeMm / 2,
+        corners,
+        center,
+        cx: center.x,
+        cy: center.y,
       });
     });
   });
-  const x0t = SHEET.hands[side].x0 + (QWERTY_LAYOUT[side].length * SHEET.keySizeMm) / 2;
+
+  const origin = fan.origin[side];
+  const mirror = side === 'R' ? -1 : 1;
   for (const t of THUMB_LAYOUT[side]) {
-    const cx = x0t + t.slot * SHEET.thumbSpacingMm;
-    const size = SHEET.thumbSizeMm;
+    const cx = origin.x + mirror * t.slot * fan.thumbOffsetXMm;
+    const cy = origin.y + fan.thumbOffsetYMm;
+    const r = fan.thumbRadiusMm;
+    const corners = Array.from({ length: 8 }, (_, i) => {
+      const a = (i / 8) * Math.PI * 2;
+      return { x: cx + Math.cos(a) * r, y: cy + Math.sin(a) * r };
+    });
     keys.push({
       id: `${side}:thumb:${t.slot}`,
       kind: 'thumb',
@@ -71,12 +120,10 @@ function handKeys(side) {
       token: t.token,
       key: t.token,
       label: t.label,
-      x: cx - size / 2,
-      y: SHEET.thumbY0 + (SHEET.keySizeMm * 3 - size) / 2,
-      w: size,
-      h: size,
+      corners,
+      center: { x: cx, y: cy },
       cx,
-      cy: SHEET.thumbY0 + SHEET.keySizeMm * 1.5,
+      cy,
     });
   }
   return keys;
@@ -179,15 +226,11 @@ export function invertHomography(h) {
 
 /** Проекция клавиш листа на экран. */
 export function projectSheetKeys(h) {
-  return SHEET_KEYS.map((key) => {
-    const corners = [
-      { x: key.x, y: key.y },
-      { x: key.x + key.w, y: key.y },
-      { x: key.x + key.w, y: key.y + key.h },
-      { x: key.x, y: key.y + key.h },
-    ].map((p) => applyHomography(h, p));
-    return { ...key, corners, center: applyHomography(h, { x: key.cx, y: key.cy }) };
-  });
+  return SHEET_KEYS.map((key) => ({
+    ...key,
+    corners: key.corners.map((p) => applyHomography(h, p)),
+    center: applyHomography(h, { x: key.cx, y: key.cy }),
+  }));
 }
 
 /**
