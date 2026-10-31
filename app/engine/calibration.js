@@ -1,28 +1,34 @@
 /**
- * Мастер калибровки QWERTY под конкретные руки.
+ * Мастер калибровки QWERTY под конкретные руки (v2, по схеме владельца):
  *
- * Фазы (как просил владелец):
- *  1. rest   — руки лежат на столе: фиксируем позу (запястья/MCP/кончики).
- *  2. raised — кисти и пальцы подняты: фиксируем «руки не на столе»,
- *              чтобы не печатать при подъёме/переносе кисти.
- *  3. rows   — руки снова на столе: пользователь по очереди тапает верхний,
- *              домашний и нижний ряд каждого пальца. Строим границы секторов
- *              (у всех руки разные).
- *  4. keys   — пользователь тапает каждую клавишу: уточняем центры клавиш
- *              и собираем метрики тапов для автоподстройки детектора.
+ *  1. rest   — руки свободно лежат на столе; по устойчивой позе подставляем
+ *              домашний ряд под пальцы и строим остальные клавиши относительно
+ *              него (углы — по пальцам, радиусы — по кончикам).
+ *  2. verify — приложение называет клавишу, пользователь тапает. Проверяем,
+ *              что нажалась именно она. Успешные тапы уточняют центры клавиш
+ *              (r, θ) — сектора подстраиваются под реальную руку.
+ *              Ошибки/пропуски складываются в диагностический отчёт, который
+ *              можно скачать и разобрать офлайн.
  *
- * Модуль чистый (без DOM): получает руки и события тапов, отдаёт профиль.
- * Профиль нормализован на размер кисти и сохраняется в настройках.
+ * Профиль v4: rows (радиусы рядов по рукам), keys (r, θ по клавишам),
+ * tuning (пороги тап-детектора), статистика проверки, диагностика.
  */
 
 import { QWERTY_LAYOUT, THUMB_LAYOUT } from './qwerty.js';
 
 const SIDES = ['L', 'R'];
 const ROLE = { L: 'Left', R: 'Right' };
+const SIDE_RU = { L: 'левая', R: 'правая' };
 const FINGERS = ['index', 'middle', 'ring', 'pinky'];
-const FINGER_RU = { index: 'указательный', middle: 'средний', ring: 'безымянный', pinky: 'мизинец' };
+const FINGER_RU = {
+  thumb: 'большой',
+  index: 'указательный',
+  middle: 'средний',
+  ring: 'безымянный',
+  pinky: 'мизинец',
+};
 const ROW_RU = ['верхний', 'домашний', 'нижний'];
-const DEFAULT_ROWS_NORM = [0.715, 0, -0.715];
+const THUMB_NAME = { space: 'пробел', backspace: '⌫', enter: '⏎', shift: 'shift', lang: 'ЯЗ' };
 
 function handCalm(hand) {
   if (!hand?.fingers) return true;
@@ -37,14 +43,23 @@ function handCalm(hand) {
   return n ? sum / n < 1.2 : true;
 }
 
+function tapSample(tap) {
+  return {
+    peak: tap.peak ?? tap.speed ?? 0,
+    peakVy: tap.peakVy ?? 0,
+    peakVz: tap.peakVz ?? 0,
+    vy: tap.vy ?? 0,
+    vz: tap.vz ?? 0,
+  };
+}
+
 export class CalibrationWizard {
   constructor(kb, detector, opts = {}) {
     this.kb = kb;
     this.detector = detector;
-    this.restHoldMs = opts.restHoldMs ?? 1200;
-    this.raisedHoldMs = opts.raisedHoldMs ?? 800;
-    this.tapTimeoutMs = opts.tapTimeoutMs ?? 8000;
-    this.raisedTimeoutMs = opts.raisedTimeoutMs ?? 15000;
+    this.restHoldMs = opts.restHoldMs ?? 900;
+    this.maxAttempts = opts.maxAttempts ?? 3;
+    this.tapTimeoutMs = opts.tapTimeoutMs ?? 6000;
     this.reset();
   }
 
@@ -52,30 +67,30 @@ export class CalibrationWizard {
     this.phase = 'idle';
     this.targets = [];
     this.idx = 0;
-    this.phaseT = 0;
     this.hold = 0;
     this.lastNow = 0;
     this.startedAt = 0;
-    this.restWristY = null;
-    this.restSize = 1;
-    this.raisedDeltaNorm = null;
-    this.rows = [];
-    this.keys = [];
+    this.targetT0 = 0;
+    this.attempts = 0;
     this.samples = [];
+    this.diagnostics = [];
+    this.learned = {};
+    this.ok = 0;
     this.skipped = 0;
-    this.ticks = 0;
+    this.failed = 0;
+    this.report = null;
   }
 
   get active() {
-    return ['rest', 'raised', 'rows', 'keys'].includes(this.phase);
+    return this.phase === 'rest' || this.phase === 'verify';
   }
 
   start(nowMs = 0) {
     this.reset();
     this.phase = 'rest';
-    this.phaseT = nowMs;
     this.startedAt = nowMs;
     this.lastNow = nowMs;
+    this.targetT0 = nowMs;
   }
 
   cancel() {
@@ -83,7 +98,7 @@ export class CalibrationWizard {
   }
 
   get progress() {
-    if (!['rows', 'keys'].includes(this.phase)) return { done: 0, total: 1 };
+    if (this.phase !== 'verify') return { done: 0, total: 0 };
     return { done: this.idx, total: this.targets.length };
   }
 
@@ -91,28 +106,50 @@ export class CalibrationWizard {
     return this.targets[this.idx] || null;
   }
 
-  /** Состояние для оверлея: заголовок, подсказка, что подсветить. */
+  get summary() {
+    const count = (status) => this.diagnostics.filter((d) => d.status === status).length;
+    return {
+      total: this.targets.length,
+      ok: this.ok,
+      skipped: this.skipped,
+      failed: this.failed,
+      wrongAttempts: count('wrong'),
+      diagnostics: this.diagnostics.length,
+      taps: this.samples.length,
+    };
+  }
+
   view(nowMs = this.lastNow) {
     if (!this.active) return null;
-    const step = { rest: 1, raised: 2, rows: 3, keys: 4 }[this.phase];
-    const names = { rest: 'Руки на столе', raised: 'Кисти подняты', rows: 'Ряды клавиш', keys: 'Клавиши' };
-    const target = this.active && this.target;
-    let hint;
-    if (this.phase === 'rest') hint = 'Положите обе руки на стол ладонями к камере и не двигайте ~1,5 с.';
-    else if (this.phase === 'raised') hint = 'Поднимите кисти и пальцы над столом и подержите — фиксируем «не на столе».';
-    else if (this.phase === 'rows') hint = 'Верните руки и тапните по подсвеченному ряду нужным пальцем.';
-    else if (this.phase === 'keys') hint = 'Тапните по подсвеченной клавише. Можно пропустить — клавиша останется на месте по умолчанию.';
-    else hint = '';
-    const targetLabel = target?.label || '';
+    const target = this.target;
+    if (this.phase === 'rest') {
+      return {
+        phase: 'rest',
+        step: '1/2',
+        title: 'Калибровка: руки на столе',
+        hint: 'Положите обе руки свободно на стол и не двигайте ~1 с — подставим домашний ряд под пальцы, остальные клавиши построим относительно него.',
+        targetLabel: 'домашний ряд по пальцам',
+        targetIds: [],
+        progress: { done: 0, total: 0 },
+        canSkip: false,
+        nowMs,
+      };
+    }
+    const sideRu = target ? SIDE_RU[target.side] : '';
+    const fingerRu = target ? FINGER_RU[target.finger] : '';
+    const rowRu = target?.kind === 'key' ? `, ${ROW_RU[target.row]}` : '';
+    const retry = this.attempts > 0 ? ` · повтор ${this.attempts}/${this.maxAttempts}` : '';
     return {
-      phase: this.phase,
-      step: `${step}/4`,
-      title: `Калибровка: ${names[this.phase] || ''}`,
-      hint,
-      targetLabel,
-      progress: this.progress,
+      phase: 'verify',
+      step: '2/2',
+      title: 'Калибровка: проверка клавиш',
+      hint: target
+        ? `Нажмите «${target.label}» — ${sideRu} рука, ${fingerRu}${rowRu}. Если не сработало — повторите или пропустите.${retry}`
+        : 'Проверка завершена.',
+      targetLabel: target ? `нажмите «${target.label}»` : '',
       targetIds: target?.ids || [],
-      canSkip: this.phase === 'rows' || this.phase === 'keys',
+      progress: this.progress,
+      canSkip: true,
       nowMs,
     };
   }
@@ -128,250 +165,226 @@ export class CalibrationWizard {
     if (!this.active) return out;
     const dt = this.lastNow ? Math.min(120, Math.max(0, nowMs - this.lastNow)) : 0;
     this.lastNow = nowMs;
-    this.ticks += 1;
-    const left = hands?.Left;
-    const right = hands?.Right;
-    const both = Boolean(left && right);
-    const calm = both && handCalm(left) && handCalm(right);
 
     if (this.phase === 'rest') {
+      const both = Boolean(hands?.Left && hands?.Right);
+      const calm = both && handCalm(hands.Left) && handCalm(hands.Right);
       this.hold = both && calm ? this.hold + dt : 0;
       out.message = both
-        ? `фиксирую положение рук… ${Math.round((this.hold / this.restHoldMs) * 100)}%`
+        ? `фиксирую свободное положение рук… ${Math.round((this.hold / this.restHoldMs) * 100)}%`
         : 'покажите обе руки в кадре';
       if (this.hold >= this.restHoldMs) {
         this.kb.calibrate(hands, nowMs);
-        this.restWristY = {
-          L: this.kb.pose?.L ? this.kb.pose.L.wrist.y : null,
-          R: this.kb.pose?.R ? this.kb.pose.R.wrist.y : null,
-        };
-        const sizes = [this.kb.pose?.L?.size, this.kb.pose?.R?.size].filter(Boolean);
-        this.restSize = sizes.length ? sizes.reduce((s, v) => s + v, 0) / sizes.length : 1;
-        this.phase = 'raised';
-        this.phaseT = nowMs;
-        this.hold = 0;
-        out.message = 'поза зафиксирована — поднимите кисти (или «мастер: отмена», чтобы печатать сразу)';
+        this.phase = 'verify';
+        this.targets = this.#buildTargets();
+        this.idx = 0;
+        this.attempts = 0;
+        this.targetT0 = nowMs;
+        out.message = `домашний ряд подставлен — проверяем ${this.targets.length} клавиш`;
       }
       return out;
     }
 
-    if (this.phase === 'raised') {
-      const raised = both && this.kb.isRaised(hands);
-      this.hold = raised && calm ? this.hold + dt : 0;
-      out.message = raised
-        ? 'фиксирую «руки подняты»…'
-        : 'поднимите кисти и пальцы над столом';
-      if (this.hold >= this.raisedHoldMs) {
-        const deltas = SIDES.map((side) => {
-          const hand = hands?.[ROLE[side]];
-          const restY = this.restWristY?.[side];
-          const size = this.kb.pose?.[side]?.size || this.restSize;
-          if (!hand || restY == null) return null;
-          return (hand.displayLandmarks[0].y - restY) / size;
-        }).filter((v) => v != null);
-        this.raisedDeltaNorm = deltas.length ? Math.min(-0.2, deltas.reduce((s, v) => s + v, 0) / deltas.length) : -0.4;
-        this.kb.raisedDeltaNorm = this.raisedDeltaNorm;
-        this.phase = 'rows';
-        this.phaseT = nowMs;
-        this.targets = this.#buildRowTargets();
-        this.idx = 0;
-        out.message = 'опустите руки и начинайте тапать по рядам';
-      } else if (nowMs - this.phaseT > this.raisedTimeoutMs) {
-        // Пользователь не поднял руки — фиксируем безопасный дефолт.
-        this.raisedDeltaNorm = -0.4;
-        this.kb.raisedDeltaNorm = this.raisedDeltaNorm;
-        this.phase = 'rows';
-        this.phaseT = nowMs;
-        this.targets = this.#buildRowTargets();
-        this.idx = 0;
-        out.message = 'подъём рук пропущен — переходим к рядам';
-      }
-      return out;
-    }
+    if (this.idx >= this.targets.length) return this.#finish(out);
 
-    if (this.phase === 'rows') {
-      this.#consumeTarget(taps, nowMs);
-      out.message = this.#progressMessage();
-      if (this.idx >= this.targets.length) {
-        this.phase = 'keys';
-        this.phaseT = nowMs;
-        this.targets = this.#buildKeyTargets();
-        this.idx = 0;
-        out.message = 'ряды размечены — теперь по каждой клавише';
-      }
-      return out;
+    let tapped = false;
+    for (const tap of taps) {
+      if (this.idx >= this.targets.length) break;
+      const res = this.#handleTap(tap, nowMs);
+      out.message = res.message;
+      tapped = true;
+      if (res.advanced) break;
     }
-
-    if (this.phase === 'keys') {
-      this.#consumeTarget(taps, nowMs);
-      out.message = this.#progressMessage();
-      if (this.idx >= this.targets.length) {
-        this.phase = 'done';
-        out.done = true;
-        out.profile = this.#finalizeProfile();
-        out.message = 'калибровка сохранена';
-      }
-      return out;
-    }
+    if (!tapped) out.message = this.#prompt();
+    if (this.idx >= this.targets.length) return this.#finish(out);
     return out;
   }
 
-  /** Пропустить текущую цель (кнопка «пропустить»). */
-  skip(nowMs = this.lastNow) {
-    if (!['rows', 'keys'].includes(this.phase)) return false;
-    this.idx += 1;
-    this.phaseT = nowMs;
-    this.skipped += 1;
-    if (this.idx >= this.targets.length) {
-      if (this.phase === 'rows') {
-        this.phase = 'keys';
-        this.targets = this.#buildKeyTargets();
-        this.idx = 0;
-        this.phaseT = nowMs;
-      } else {
-        this.phase = 'done';
-      }
-    }
-    return true;
-  }
-
-  #consumeTarget(taps, nowMs) {
+  #prompt() {
     const target = this.target;
-    if (!target) return;
-    const timedOut = nowMs - this.phaseT > this.tapTimeoutMs;
-    for (const tap of taps) {
-      if (tap.finger !== target.finger) continue;
-      if (tap.hand !== ROLE[target.side]) continue;
-      const proj = this.kb.project(tap);
-      if (!proj) continue;
-      if (target.kind === 'row') {
-        this.rows.push({ side: target.side, finger: target.finger, row: target.row, r: proj.r });
-      } else {
-        this.keys.push({ id: target.id, r: proj.r, theta: proj.theta });
-      }
-      this.samples.push({
-        peak: tap.peak ?? tap.speed ?? 0,
-        peakVy: tap.peakVy ?? 0,
-        peakVz: tap.peakVz ?? 0,
+    if (!target) return 'проверка завершена';
+    const waited = this.lastNow - this.targetT0;
+    if (waited > this.tapTimeoutMs) {
+      return `не вижу тапа по «${target.label}» — попробуйте ещё раз или пропустите клавишу`;
+    }
+    return this.attempts > 0
+      ? `ожидалась «${target.label}» — повторите (${this.attempts}/${this.maxAttempts})`
+      : '';
+  }
+
+  #handleTap(tap, nowMs) {
+    const target = this.target;
+    if (!target) return { advanced: false, message: 'проверка завершена' };
+    const cell = this.kb.cellFor(tap);
+    const expected = target.token || target.key;
+    const got = cell ? cell.token || cell.key : null;
+    const proj = this.kb.project(tap);
+    this.samples.push(tapSample(tap));
+    const base = {
+      id: target.ids[0],
+      kind: target.kind,
+      expected,
+      got,
+      attempt: this.attempts + 1,
+      t: Math.round(nowMs),
+      tap: {
+        x: tap.x,
+        y: tap.y,
+        speed: tap.speed ?? 0,
+        peak: tap.peak ?? 0,
         vy: tap.vy ?? 0,
+        peakVy: tap.peakVy ?? 0,
         vz: tap.vz ?? 0,
-      });
+      },
+      projected: proj ? { r: proj.r, theta: proj.theta, side: proj.side } : null,
+    };
+
+    if (got === expected) {
+      base.status = 'ok';
+      base.attempt = 1;
+      this.attempts = 0;
+      this.ok += 1;
+      if (proj) this.learned[target.ids[0]] = { r: proj.r, theta: proj.theta };
+      this.diagnostics.push(base);
       this.idx += 1;
-      this.phaseT = nowMs;
-      return;
-    }
-    if (timedOut) {
-      this.idx += 1;
-      this.phaseT = nowMs;
-      this.skipped += 1;
-    }
-  }
-
-  #progressMessage() {
-    const { done, total } = this.progress;
-    const t = this.target;
-    const label = t?.label ? ` · ${t.label}` : '';
-    return `${done}/${total}${label}`;
-  }
-
-  #idsForRow(side, finger, row) {
-    return QWERTY_LAYOUT[side]
-      .filter((c) => c.finger === finger)
-      .map((c) => `${side}:${finger}:${c.extra}:${row}`);
-  }
-
-  #buildRowTargets() {
-    const targets = [];
-    for (const side of SIDES) {
-      for (const finger of FINGERS) {
-        for (let row = 0; row < 3; row++) {
-          targets.push({
-            kind: 'row',
-            side,
-            finger,
-            row,
-            ids: this.#idsForRow(side, finger, row),
-            label: `${side === 'L' ? 'левая' : 'правая'}: ${FINGER_RU[finger]}, ${ROW_RU[row]} ряд`,
-          });
-        }
-      }
-    }
-    return targets;
-  }
-
-  #buildKeyTargets() {
-    const targets = [];
-    for (const side of SIDES) {
-      for (const col of QWERTY_LAYOUT[side]) {
-        for (let row = 0; row < 3; row++) {
-          const id = `${side}:${col.finger}:${col.extra}:${row}`;
-          targets.push({
-            kind: 'key',
-            side,
-            finger: col.finger,
-            row,
-            id,
-            ids: [id],
-            label: `${side === 'L' ? 'левая' : 'правая'}: «${col.keys[row]}»`,
-          });
-        }
-      }
-      for (const t of THUMB_LAYOUT[side]) {
-        const id = `${side}:thumb:${t.slot}`;
-        targets.push({
-          kind: 'thumb',
-          side,
-          finger: 'thumb',
-          slot: t.slot,
-          id,
-          ids: [id],
-          label: `${side === 'L' ? 'левая' : 'правая'}: ${t.label}`,
-        });
-      }
-    }
-    return targets;
-  }
-
-  #finalizeProfile() {
-    // Ряды: средние по тапам пользователя, отдельно для каждой руки.
-    // Недостающие ряды берём из текущей геометрии кисти.
-    const rows = { L: [], R: [] };
-    for (const side of SIDES) {
-      const defaults = this.kb.defaultRows ? this.kb.defaultRows(side) : [2.5, 1.9, 1.3];
-      const learned = [0, 1, 2].map((row) => {
-        const vals = this.rows.filter((r) => r.side === side && r.row === row).map((r) => r.r);
-        if (!vals.length) return defaults[row] ?? 0;
-        return vals.reduce((sum, v) => sum + v, 0) / vals.length;
-      });
-      rows[side] = [...learned].sort((a, b) => b - a);
-    }
-
-    // Центры клавиш: усредняем реальные тапы; это и есть «подстройка
-    // секторов под калибровку».
-    const keyAgg = new Map();
-    for (const k of this.keys) {
-      if (!keyAgg.has(k.id)) keyAgg.set(k.id, { r: [], theta: [] });
-      keyAgg.get(k.id).r.push(k.r);
-      keyAgg.get(k.id).theta.push(k.theta);
-    }
-    const keys = {};
-    for (const [id, { r, theta }] of keyAgg) {
-      keys[id] = {
-        r: r.reduce((sum, v) => sum + v, 0) / r.length,
-        theta: theta.reduce((sum, v) => sum + v, 0) / theta.length,
+      this.targetT0 = nowMs;
+      return {
+        advanced: true,
+        message: `«${target.label}» — ок (${this.idx}/${this.targets.length})`,
       };
     }
 
-    const tuning = this.detector?.tuneFromSamples(this.samples) || null;
+    this.attempts += 1;
+    const giveUp = this.attempts >= this.maxAttempts;
+    base.status = giveUp ? 'failed' : 'wrong';
+    this.diagnostics.push(base);
+    if (!giveUp) {
+      return {
+        advanced: false,
+        message: `ожидалась «${target.label}», получена «${got ?? '—'}» — повторите (${this.attempts}/${this.maxAttempts})`,
+      };
+    }
+    this.failed += 1;
+    this.attempts = 0;
+    this.idx += 1;
+    this.targetT0 = nowMs;
     return {
-      version: 3,
+      advanced: true,
+      message: `«${target.label}» не подтвердилась (получена «${got ?? '—'}») — пропускаю, записал в диагностику`,
+    };
+  }
+
+  /** Пропустить текущую клавишу (в диагностику попадёт как skipped). */
+  skip(nowMs = this.lastNow) {
+    if (this.phase !== 'verify') return false;
+    const target = this.target;
+    if (!target) return false;
+    this.diagnostics.push({
+      id: target.ids[0],
+      kind: target.kind,
+      expected: target.token || target.key,
+      got: null,
+      attempt: 0,
+      status: 'skipped',
+      t: Math.round(nowMs),
+      tap: null,
+      projected: null,
+    });
+    this.skipped += 1;
+    this.idx += 1;
+    this.attempts = 0;
+    this.targetT0 = nowMs;
+    return true;
+  }
+
+  #buildTargets() {
+    const targets = [];
+    // Сначала основные пальцы (фыва/олдж), потом дополнительные колонки.
+    const orderedCols = (side) => [
+      ...QWERTY_LAYOUT[side].filter((c) => c.extra === 0),
+      ...QWERTY_LAYOUT[side].filter((c) => c.extra !== 0),
+    ];
+    for (const side of SIDES) {
+      const pushKey = (col, row) => {
+        const id = `${side}:${col.finger}:${col.extra}:${row}`;
+        targets.push({
+          ids: [id],
+          id,
+          side,
+          finger: col.finger,
+          extra: col.extra,
+          row,
+          kind: 'key',
+          key: col.keys[row],
+          token: null,
+          label: col.keys[row],
+        });
+      };
+      // сначала домашний ряд под пальцами — «фыва/олдж»
+      for (const col of orderedCols(side)) pushKey(col, 1);
+      // большие пальцы — основное положение
+      for (const t of THUMB_LAYOUT[side]) {
+        const id = `${side}:thumb:${t.slot}`;
+        targets.push({
+          ids: [id],
+          id,
+          side,
+          finger: 'thumb',
+          slot: t.slot,
+          kind: 'thumb',
+          key: t.token,
+          token: t.token,
+          label: THUMB_NAME[t.token] || t.label,
+        });
+      }
+      // остальные ряды
+      for (const row of [0, 2]) {
+        for (const col of orderedCols(side)) pushKey(col, row);
+      }
+    }
+    return targets;
+  }
+
+  #finish(out) {
+    const profile = this.#buildProfile();
+    const summary = this.summary;
+    this.phase = 'done';
+    this.report = {
+      version: 1,
+      created: new Date().toISOString(),
+      profileVersion: profile.version,
+      summary,
+      diagnostics: this.diagnostics,
+      samples: this.samples,
+      profile,
+    };
+    out.phase = 'done';
+    out.done = true;
+    out.profile = profile;
+    out.message = `калибровка: проверено ${summary.ok}/${summary.total}, пропущено ${summary.skipped}, ошибок ${summary.failed}`;
+    return out;
+  }
+
+  #buildProfile() {
+    const rows = { L: [], R: [] };
+    for (const side of SIDES) {
+      rows[side] = [...this.kb.defaultRows(side)].sort((a, b) => b - a);
+    }
+    const keys = { ...this.learned };
+    const tuning = this.detector?.tuneFromSamples(this.samples) || null;
+    const summary = this.summary;
+    return {
+      version: 4,
       rows,
       keys,
       tuning,
-      raisedDeltaNorm: this.raisedDeltaNorm,
+      raisedDeltaNorm: this.kb.raisedDeltaNorm ?? null,
       taps: this.samples.length,
       keysCalibrated: Object.keys(keys).length,
-      skipped: this.skipped,
+      verified: summary.ok,
+      skipped: summary.skipped,
+      failed: summary.failed,
+      diagnostics: summary,
       createdAt: new Date().toISOString(),
     };
   }

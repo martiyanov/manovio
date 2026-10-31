@@ -37,6 +37,7 @@ function drawSheet(ctx, s, w, h, k) {
   const sheet = s.sheet;
   if (!sheet) return;
   const hot = sheet.hot || new Set();
+  const wizIds = new Set(s.wizard?.targetIds || []);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   for (const key of sheet.keys) {
@@ -45,11 +46,12 @@ function drawSheet(ctx, s, w, h, k) {
     ctx.moveTo(pts[0][0], pts[0][1]);
     for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
     ctx.closePath();
-    const active = hot.has(key.id);
-    ctx.fillStyle = active ? 'rgba(34, 211, 238, 0.32)' : 'rgba(13, 23, 38, 0.55)';
+    const targeted = wizIds.has(key.id);
+    const active = hot.has(key.id) || targeted;
+    ctx.fillStyle = targeted ? 'rgba(250, 204, 21, 0.42)' : active ? 'rgba(34, 211, 238, 0.32)' : 'rgba(13, 23, 38, 0.55)';
     ctx.fill();
-    ctx.lineWidth = (active ? 2.4 : 1.1) * k;
-    ctx.strokeStyle = active ? COLORS.accent : 'rgba(148, 163, 184, 0.45)';
+    ctx.lineWidth = (targeted ? 3.6 : active ? 2.4 : 1.1) * k;
+    ctx.strokeStyle = targeted ? '#fbbf24' : active ? COLORS.accent : 'rgba(148, 163, 184, 0.45)';
     ctx.stroke();
     const cx = key.center.x * w;
     const cy = key.center.y * h;
@@ -363,9 +365,26 @@ function drawChordCard(ctx, s, w, h, k) {
   ctx.restore();
 }
 
+function wrapText(ctx, text, maxWidth) {
+  const words = String(text || '').split(' ');
+  const lines = [];
+  let line = '';
+  for (const word of words) {
+    const next = line ? `${line} ${word}` : word;
+    if (ctx.measureText(next).width > maxWidth && line) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = next;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
 function drawWizardCard(ctx, wiz, w, h, k) {
   const cardW = Math.min(760 * k, w * 0.88);
-  const cardH = 116 * k;
+  const cardH = 142 * k;
   const x = (w - cardW) / 2;
   const y = 14 * k;
   ctx.save();
@@ -384,12 +403,15 @@ function drawWizardCard(ctx, wiz, w, h, k) {
 
   ctx.fillStyle = COLORS.text;
   ctx.font = `500 ${Math.max(9, 11.5 * k)}px ${FONT}`;
-  drawTextUpright(ctx, wiz.hint || '', x + 18 * k, y + 36 * k);
+  const hintLines = wrapText(ctx, wiz.hint || '', cardW - 36 * k).slice(0, 2);
+  hintLines.forEach((line, i) => {
+    drawTextUpright(ctx, line, x + 18 * k, y + 34 * k + i * 15 * k);
+  });
 
   if (wiz.targetLabel) {
-    ctx.fillStyle = COLORS.accentSoft;
-    ctx.font = `700 ${Math.max(10, 13 * k)}px ${FONT}`;
-    drawTextUpright(ctx, wiz.targetLabel, x + 18 * k, y + 58 * k);
+    ctx.fillStyle = COLORS.accent;
+    ctx.font = `800 ${Math.max(11, 15 * k)}px ${FONT}`;
+    drawTextUpright(ctx, wiz.targetLabel, x + 18 * k, y + 74 * k);
   }
 
   const { done, total } = wiz.progress || { done: 0, total: 0 };
@@ -427,10 +449,10 @@ function drawQwerty(ctx, s, w, h, k) {
     ctx.closePath();
     const targeted = wizIds.has(c.id);
     const active = hot.has(c.id) || targeted;
-    ctx.fillStyle = targeted ? 'rgba(34, 211, 238, 0.5)' : active ? 'rgba(34, 211, 238, 0.34)' : 'rgba(13, 23, 38, 0.62)';
+    ctx.fillStyle = targeted ? 'rgba(250, 204, 21, 0.45)' : active ? 'rgba(34, 211, 238, 0.34)' : 'rgba(13, 23, 38, 0.62)';
     ctx.fill();
-    ctx.lineWidth = (targeted ? 3.4 : active ? 2.2 : 1.1) * k;
-    ctx.strokeStyle = active ? COLORS.accent : 'rgba(148, 163, 184, 0.38)';
+    ctx.lineWidth = (targeted ? 3.8 : active ? 2.2 : 1.1) * k;
+    ctx.strokeStyle = targeted ? '#fbbf24' : active ? COLORS.accent : 'rgba(148, 163, 184, 0.38)';
     ctx.lineJoin = 'round';
     ctx.stroke();
 
@@ -447,13 +469,14 @@ function drawQwerty(ctx, s, w, h, k) {
     const cx = th.center.x * w;
     const cy = th.center.y * h;
     const r = Math.max(9, th.radius * w);
-    const active = hot.has(`${th.side}:thumb:${th.slot}`) || wizIds.has(`${th.side}:thumb:${th.slot}`);
+    const targeted = wizIds.has(`${th.side}:thumb:${th.slot}`);
+    const active = hot.has(`${th.side}:thumb:${th.slot}`) || targeted;
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.fillStyle = active ? 'rgba(34, 211, 238, 0.4)' : 'rgba(13, 23, 38, 0.62)';
+    ctx.fillStyle = targeted ? 'rgba(250, 204, 21, 0.5)' : active ? 'rgba(34, 211, 238, 0.4)' : 'rgba(13, 23, 38, 0.62)';
     ctx.fill();
-    ctx.lineWidth = (active ? 2.2 : 1.1) * k;
-    ctx.strokeStyle = active ? COLORS.accent : 'rgba(148, 163, 184, 0.38)';
+    ctx.lineWidth = (targeted ? 3.2 : active ? 2.2 : 1.1) * k;
+    ctx.strokeStyle = targeted ? '#fbbf24' : active ? COLORS.accent : 'rgba(148, 163, 184, 0.38)';
     ctx.stroke();
     ctx.font = `600 ${fs(Math.min(r * 0.95, 16 * k))}px ${FONT}`;
     ctx.textAlign = 'center';

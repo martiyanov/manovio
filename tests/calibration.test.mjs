@@ -1,6 +1,6 @@
 /**
- * Тесты мастера калибровки: фазы «руки на столе → подняты → ряды → клавиши»,
- * сбор профиля, автоподстройка порогов и гейт «руки подняты».
+ * Мастер калибровки v2: руки свободно → домашний ряд под пальцами →
+ * проверка каждой клавиши → профиль v4 и диагностический отчёт.
  */
 
 import { test } from 'node:test';
@@ -17,20 +17,20 @@ const ASPECT = 16 / 9;
 const FINGERS = ['thumb', 'index', 'middle', 'ring', 'pinky'];
 const ROLE = { L: 'Left', R: 'Right' };
 
-function makeHands({ dx = 0, dy = 0, scale = 0.24 } = {}) {
+function makeHands({ dx = 0, dy = 0 } = {}) {
   const result = synthResult(
     {
       Left: {
         extension: { thumb: 1, index: 1, middle: 1, ring: 1, pinky: 1 },
         wrist: [0.63, 0.92],
-        handScale: scale,
+        handScale: 0.24,
         mirror: false,
         rotation: 0.02,
       },
       Right: {
         extension: { thumb: 1, index: 1, middle: 1, ring: 1, pinky: 1 },
         wrist: [0.37, 0.92],
-        handScale: scale,
+        handScale: 0.24,
         mirror: true,
         rotation: -0.02,
       },
@@ -59,103 +59,133 @@ function tapAt(hand, finger, x, y, t) {
   return { hand, finger, x, y, t, speed: 3.2, vy: 1.4, vz: 0.8, peak: 3.6, peakVy: 1.8, peakVz: 1.1 };
 }
 
-function sectorCenter(sectors, target) {
-  if (target.finger === 'thumb') {
+function centerFor(sectors, target) {
+  if (target.kind === 'thumb') {
     const th = sectors.thumbs.find((x) => x.side === target.side && x.slot === target.slot);
-    return th.center;
+    return th?.center || null;
   }
-  const cell = sectors.columns.find((c) => c.id === target.ids[0]) || sectors.columns.find((c) => c.id === target.targetId);
-  return cell ? cell.center : null;
+  const cell = sectors.columns.find((c) => c.id === target.ids[0]);
+  return cell?.center || null;
 }
 
-test('калибровка: полный проход rest → raised → rows → keys, профиль и автоподстройка', () => {
+function advanceToVerify(wiz, hands, nowRef) {
+  let guard = 0;
+  while (wiz.phase === 'rest' && guard++ < 50) {
+    nowRef.now += 50;
+    wiz.update(hands, [], nowRef.now);
+  }
+}
+
+test('калибровка: свободные руки → проверка всех клавиш, профиль v4 и диагностика', () => {
   const kb = new SplitKeyboard({ relocateMs: 3000 });
   const tap = new TapDetector();
-  const wiz = new CalibrationWizard(kb, tap, {
-    restHoldMs: 200,
-    raisedHoldMs: 100,
-    tapTimeoutMs: 5000,
-  });
+  const wiz = new CalibrationWizard(kb, tap, { restHoldMs: 200 });
   wiz.start(0);
-
+  const nowRef = { now: 0 };
   const hands = makeHands();
-  let now = 0;
-  // 1) руки на столе
-  for (let i = 0; i < 12 && wiz.phase === 'rest'; i++) {
-    now += 50;
-    wiz.update(hands, [], now);
-  }
-  assert.equal(wiz.phase, 'raised', 'после покоя — фаза «руки подняты»');
+
+  advanceToVerify(wiz, hands, nowRef);
+  assert.equal(wiz.phase, 'verify', 'домашний ряд зафиксирован');
   assert.ok(kb.ready, 'поза зафиксирована');
+  assert.equal(wiz.targets.length, 42, '36 клавиш + 6 больших');
+  assert.ok(wiz.targets.slice(0, 6).every((t) => t.row === 1), 'сначала домашний ряд');
 
-  // 2) руки подняты
-  const raised = makeHands({ dy: -0.14 });
-  assert.ok(kb.isRaised(raised), 'гейт «руки подняты» срабатывает');
-  for (let i = 0; i < 8 && wiz.phase === 'raised'; i++) {
-    now += 50;
-    wiz.update(raised, [], now);
-  }
-  assert.equal(wiz.phase, 'rows', 'после подъёма — фаза «ряды»');
-  assert.ok(wiz.raisedDeltaNorm < 0, 'подъём измерен');
-
-  // 3) тапаем по рядам
+  const mismatchId = wiz.targets[8].id;
+  const skipId = wiz.targets[20].id;
+  let didMismatch = false;
   let guard = 0;
-  while (wiz.phase === 'rows' && guard++ < 100) {
-    const target = wiz.target;
-    const c = sectorCenter(kb.sectors(), target);
-    assert.ok(c, `сектор для цели ${target.label}`);
-    now += 60;
-    wiz.update(hands, [tapAt(ROLE[target.side], target.finger, c.x, c.y, now)], now);
-  }
-  assert.equal(wiz.phase, 'keys', 'все ряды размечены');
-  assert.equal(wiz.rows.length, 24, '24 тапа по рядам');
+  let res = null;
+  let learned = [];
 
-  // 4) тапаем по каждой клавише
-  const recorded = [];
-  guard = 0;
-  let doneRes = null;
-  while (wiz.phase === 'keys' && guard++ < 100) {
+  while (wiz.active && guard++ < 200) {
+    if (wiz.idx >= wiz.targets.length) {
+      nowRef.now += 50;
+      res = wiz.update(hands, [], nowRef.now);
+      break;
+    }
     const target = wiz.target;
-    const c = sectorCenter(kb.sectors(), target);
-    assert.ok(c, `сектор для клавиши ${target.label}`);
-    recorded.push({ id: target.id, key: target.kind === 'thumb' ? null : target.label.match(/«(.)»/)?.[1], x: c.x, y: c.y, side: target.side, finger: target.finger });
-    now += 60;
-    const res = wiz.update(hands, [tapAt(ROLE[target.side], target.finger, c.x, c.y, now)], now);
-    if (res.done) doneRes = res;
-  }
-  assert.ok(doneRes?.done, 'мастер завершён');
-  const profile = doneRes.profile;
-  assert.deepEqual(Object.keys(profile.rows).sort(), ['L', 'R'], 'ряды размечены по рукам');
-  assert.equal(profile.rows.L.length, 3, 'три ряда слева');
-  assert.equal(profile.rows.R.length, 3, 'три ряда справа');
-  assert.equal(Object.keys(profile.keys).length, 42, '36 колонок + 6 thumb-клавиш');
-  assert.equal(profile.taps, 66, 'собраны метрики всех тапов');
-  assert.ok(profile.tuning, 'пороги автоподстроены');
-  assert.ok(profile.raisedDeltaNorm < 0);
+    const sectors = kb.sectors();
+    const center = centerFor(sectors, target);
+    assert.ok(center, `центр для ${target.label}`);
 
-  // 5) профиль применяется и не ломает попадание в клавиши
+    if (target.id === mismatchId && !didMismatch) {
+      const wrong = sectors.columns.find((c) => c.key !== target.key);
+      assert.ok(wrong, 'есть другая клавиша');
+      nowRef.now += 50;
+      const rWrong = wiz.update(
+        hands,
+        [tapAt(ROLE[target.side], target.finger, wrong.center.x, wrong.center.y, nowRef.now)],
+        nowRef.now,
+      );
+      assert.equal(wiz.idx, wiz.targets.indexOf(target), 'ошибка не сдвигает проверку');
+      assert.match(rWrong.message || '', /ожидалась/);
+      assert.equal(wiz.diagnostics.at(-1).status, 'wrong');
+      didMismatch = true;
+      continue;
+    }
+
+    if (target.id === skipId) {
+      wiz.skip(nowRef.now);
+      nowRef.now += 50;
+      wiz.update(hands, [], nowRef.now);
+      continue;
+    }
+
+    nowRef.now += 50;
+    res = wiz.update(
+      hands,
+      [tapAt(ROLE[target.side], target.finger, center.x, center.y, nowRef.now)],
+      nowRef.now,
+    );
+    if (wiz.diagnostics.at(-1)?.status === 'ok') {
+      learned.push({ id: target.ids[0], expected: target.token || target.key, side: target.side, finger: target.finger });
+    }
+    if (res.done) break;
+  }
+
+  assert.ok(res?.done, 'мастер завершён');
+  const profile = res.profile;
+  assert.equal(profile.version, 4);
+  assert.deepEqual(Object.keys(profile.rows).sort(), ['L', 'R']);
+  assert.equal(profile.rows.L.length, 3);
+  assert.equal(profile.rows.R.length, 3);
+  assert.equal(profile.skipped, 1, 'одна клавиша пропущена');
+  assert.equal(profile.failed, 0, 'ошибок после повтора нет');
+  assert.equal(profile.verified, 41, '41 клавиша подтверждена');
+  assert.equal(Object.keys(profile.keys).length, 41);
+  assert.ok(profile.tuning, 'пороги тап-детектора подстроены');
+  assert.ok(wiz.report, 'диагностический отчёт собран');
+  assert.equal(wiz.report.summary.total, 42);
+  assert.ok(wiz.report.diagnostics.some((d) => d.status === 'wrong'));
+  assert.ok(wiz.report.diagnostics.some((d) => d.status === 'skipped'));
+
+  // профиль применяется: центры выученных клавиш попадают в себя
   kb.setCalibration(profile);
-  tap.applyTuning(profile.tuning);
-  for (const r of recorded.slice(0, 10)) {
-    const cell = kb.cellFor({ hand: ROLE[r.side], finger: r.finger, x: r.x, y: r.y });
-    assert.ok(cell, 'клавиша находится после применения профиля');
+  for (const item of learned.slice(0, 12)) {
+    const learnedKey = profile.keys[item.id];
+    assert.ok(learnedKey, `центр ${item.id} выучен`);
+    const p = kb.pointForPolar(item.side, learnedKey.r, learnedKey.theta);
+    const cell = kb.cellFor({ hand: ROLE[item.side], finger: item.finger, x: p.x, y: p.y });
+    assert.ok(cell, 'клавиша находится');
+    assert.equal(cell.token || cell.key, item.expected, 'попадание в выученную клавишу');
   }
 });
 
-test('калибровка: пропуск цели и отмена', () => {
+test('калибровка: пропуск и отмена', () => {
   const kb = new SplitKeyboard();
   const tap = new TapDetector();
-  const wiz = new CalibrationWizard(kb, tap, { restHoldMs: 100, raisedHoldMs: 100 });
+  const wiz = new CalibrationWizard(kb, tap, { restHoldMs: 100 });
   wiz.start(0);
+  assert.equal(wiz.skip(0), false, 'до проверки пропускать нечего');
   const hands = makeHands();
-  let now = 0;
-  for (let i = 0; i < 12 && wiz.phase !== 'rows'; i++) {
-    now += 50;
-    wiz.update(i < 5 ? hands : makeHands({ dy: -0.14 }), [], now);
-  }
-  assert.equal(wiz.phase, 'rows');
-  assert.ok(wiz.skip(now), 'пропуск цели');
+  const nowRef = { now: 0 };
+  advanceToVerify(wiz, hands, nowRef);
+  assert.equal(wiz.phase, 'verify');
+  const first = wiz.target;
+  assert.ok(wiz.skip(nowRef.now), 'пропуск текущей клавиши');
   assert.equal(wiz.idx, 1);
+  assert.equal(wiz.diagnostics.at(-1).status, 'skipped');
+  assert.equal(wiz.diagnostics.at(-1).id, first.ids[0]);
   wiz.cancel();
   assert.equal(wiz.phase, 'idle');
   assert.equal(wiz.active, false);

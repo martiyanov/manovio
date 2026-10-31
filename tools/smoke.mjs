@@ -208,11 +208,11 @@ try {
   await page.waitForFunction(() => Boolean(window.__tabletype.state.wizard), { timeout: 5000 });
   const wizardStart = await page.evaluate(() => ({
     phase: window.__tabletype.state.wizard?.phase,
-    skipVisible: !document.querySelector('#btn-wizard-skip')?.hidden,
+    skipHidden: Boolean(document.querySelector('#btn-wizard-skip')?.hidden),
   }));
   await page.click('#btn-calibrate');
   await page.waitForFunction(() => !window.__tabletype.state.wizard, { timeout: 5000 });
-  if (wizardStart.phase === 'rest' && wizardStart.skipVisible) {
+  if (wizardStart.phase === 'rest' && wizardStart.skipHidden) {
     pass('мастер калибровки запускается', `фаза ${wizardStart.phase}`);
   } else {
     fail('мастер калибровки не запустился', JSON.stringify(wizardStart));

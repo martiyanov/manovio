@@ -290,7 +290,7 @@ export class SplitKeyboard {
 
   /** Профиль калибровки v3: полярные радиусы рядов + центры клавиш (r, θ). */
   setCalibration(profile) {
-    this.profile = profile && profile.version === 3 ? profile : null;
+    this.profile = profile && (profile.version === 3 || profile.version === 4) ? profile : null;
     if (profile?.raisedDeltaNorm != null) this.raisedDeltaNorm = profile.raisedDeltaNorm;
     return Boolean(this.profile);
   }
@@ -340,7 +340,14 @@ export class SplitKeyboard {
     const cols = [base[0] - extra, ...base, base[3] + extra];
     cols.sort((a, b) => a - b);
 
-    const home = Math.hypot(tips.middle.x, tips.middle.y);
+    // домашний ряд — среднее по кончикам четырёх пальцев: клавиши ложатся
+    // под все пальцы, а не только под средний.
+    const home =
+      (Math.hypot(tips.pinky.x, tips.pinky.y) +
+        Math.hypot(tips.ring.x, tips.ring.y) +
+        Math.hypot(tips.middle.x, tips.middle.y) +
+        Math.hypot(tips.index.x, tips.index.y)) /
+      4;
     const rowGap = 0.6;
     let rowR = [home + rowGap, home, home - rowGap];
     const learned = this.profile?.rows?.[side];

@@ -87,6 +87,7 @@ const state = {
   wizard: null,
   wizardView: null,
   wizardMessage: '',
+  calibrationReport: null,
   sheetPicking: null,
   sheetMetrics: null,
   raisedNoticeAt: 0,
@@ -164,7 +165,7 @@ function loadSettings() {
   merged.qwertyComboMs = clampNumber(merged.qwertyComboMs, 40, 150, 80);
   merged.cameraId = typeof merged.cameraId === 'string' ? merged.cameraId : '';
   merged.qwertyProfile = merged.qwertyProfile && typeof merged.qwertyProfile === 'object' ? merged.qwertyProfile : null;
-  if (merged.qwertyProfile && merged.qwertyProfile.version !== 3) merged.qwertyProfile = null;
+  if (merged.qwertyProfile && merged.qwertyProfile.version !== 4) merged.qwertyProfile = null;
   if (!Array.isArray(merged.sheetMap) || merged.sheetMap.length !== 9 || !merged.sheetMap.every(Number.isFinite)) {
     merged.sheetMap = null;
   }
@@ -650,6 +651,71 @@ function sheetView() {
   return { keys, hot, metrics: state.sheetMetrics || sheetMetrics(map) };
 }
 
+function saveCalibrationReport(report) {
+  state.calibrationReport = report || null;
+  try {
+    if (report) localStorage.setItem('tabletype.calibrationReport', JSON.stringify(report));
+  } catch (err) {
+    console.warn('[TableType] calibration report save', err);
+  }
+  updateCalibrationReportUI();
+}
+
+function loadCalibrationReport() {
+  try {
+    const raw = localStorage.getItem('tabletype.calibrationReport');
+    if (raw) state.calibrationReport = JSON.parse(raw);
+  } catch (err) {
+    state.calibrationReport = null;
+  }
+  updateCalibrationReportUI();
+}
+
+function updateCalibrationReportUI() {
+  const btn = $('btn-calib-report');
+  if (btn) btn.hidden = !state.calibrationReport;
+  const status = $('calib-report-status');
+  if (status) {
+    const s = state.calibrationReport?.summary;
+    status.textContent = s
+      ? `диагностика: ${s.ok}/${s.total} ок, пропущено ${s.skipped}, ошибок ${s.failed}`
+      : 'диагностики пока нет';
+  }
+}
+
+function downloadCalibrationReport() {
+  const report = state.calibrationReport;
+  if (!report) return;
+  const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `tabletype-calibration-${Date.now()}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 6000);
+}
+
+function handleWizardDone(profile) {
+  state.qwerty.setCalibration(profile);
+  state.tap.applyTuning(profile.tuning);
+  state.settings.qwertyProfile = profile;
+  saveSettings();
+  const report = state.wizard?.report || null;
+  if (report) saveCalibrationReport(report);
+  state.wizard = null;
+  state.wizardView = null;
+  state.wizardMessage = '';
+  state.qwertyResolver.reset();
+  state.tap.reset();
+  updateCalibrateButton();
+  const tuned = profile.tuning ? 'пороги подстроены' : 'пороги базовые';
+  const s = profile.diagnostics || {};
+  panels.setLast([], `калибровка сохранена: ${profile.verified ?? 0}/${s.total ?? 0} клавиш, пропущено ${profile.skipped ?? 0}, ошибок ${profile.failed ?? 0}, ${tuned}`);
+  addEffect('CAL OK', 0.5, 0.22, 'ok');
+}
+
 function processQwerty(hands, tMs) {
   const kb = state.qwerty;
   kb.aspect = state.aspect;
@@ -662,22 +728,8 @@ function processQwerty(hands, tMs) {
     const res = state.wizard.update(hands, taps, tMs);
     state.wizardMessage = res.message || '';
     state.wizardView = res.done ? null : state.wizard.view(tMs);
-    if (res.done) {
-      const profile = res.profile;
-      state.qwerty.setCalibration(profile);
-      state.tap.applyTuning(profile.tuning);
-      state.settings.qwertyProfile = profile;
-      saveSettings();
-      state.wizard = null;
-      state.wizardView = null;
-      state.wizardMessage = '';
-      state.qwertyResolver.reset();
-      state.tap.reset();
-      updateCalibrateButton();
-      const tuned = profile.tuning ? 'пороги подстроены' : 'пороги базовые';
-      panels.setLast([], `калибровка сохранена: ${profile.keysCalibrated || 0} клавиш, ${profile.taps} тапов, ${tuned}`);
-      addEffect('CAL OK', 0.5, 0.22, 'ok');
-    }
+    updateCalibrateButton();
+    if (res.done) handleWizardDone(res.profile);
     return;
   }
 
@@ -822,7 +874,7 @@ function updateCalibrateButton() {
     btn.textContent = state.wizard ? 'мастер: отмена' : state.mode === 'qwerty' ? 'мастер калибровки' : 'калибровать';
   }
   const skip = $('btn-wizard-skip');
-  if (skip) skip.hidden = !state.wizard;
+  if (skip) skip.hidden = !state.wizard || !state.wizard.view(state.now || performance.now())?.canSkip;
 }
 
 function onCalibrate() {
@@ -839,13 +891,13 @@ function onCalibrate() {
   state.wizard = new CalibrationWizard(state.qwerty, state.tap);
   state.wizard.start(state.now || performance.now());
   state.wizardView = state.wizard.view(state.now || performance.now());
-  state.wizardMessage = 'положите руки на стол';
+  state.wizardMessage = 'положите руки свободно на стол';
   state.tap.reset();
   state.qwertyResolver.reset();
   state.raisedNoticeAt = 0;
   updateCalibrateButton();
   panels.hideBanner();
-  panels.setLast([], 'мастер калибровки: положите обе руки на стол');
+  panels.setLast([], 'мастер калибровки: положите обе руки свободно на стол');
 }
 
 function pickPointer(hands) {
@@ -1458,8 +1510,16 @@ function bindUI() {
   $('btn-calibrate').addEventListener('click', onCalibrate);
   $('btn-wizard-skip').addEventListener('click', () => {
     if (!state.wizard) return;
-    state.wizard.skip(state.now);
-    state.wizardView = state.wizard.active ? state.wizard.view(state.now) : null;
+    const wizard = state.wizard;
+    wizard.skip(state.now);
+    const res = wizard.update(state.hands, [], state.now);
+    if (res.done) {
+      handleWizardDone(res.profile);
+      return;
+    }
+    state.wizardMessage = res.message || '';
+    state.wizardView = wizard.view(state.now);
+    updateCalibrateButton();
   });
   $('btn-calib-reset').addEventListener('click', () => {
     state.settings.qwertyProfile = null;
@@ -1501,6 +1561,7 @@ function bindUI() {
     state.mouse.invertY = event.target.checked;
     saveSettings();
   });
+  $('btn-calib-report').addEventListener('click', downloadCalibrationReport);
   $('btn-sheet').addEventListener('click', () => (state.sheetPicking ? cancelSheetPicking() : startSheetPicking()));
   $('btn-sheet-detect').addEventListener('click', () => {
     if (!state.sheetPicking) return;
@@ -1754,6 +1815,7 @@ function init() {
 
   state.mouseBridge.onStatus = () => updateMouseBadge();
   state.sheetMetrics = sheetActive() ? sheetMetrics(state.settings.sheetMap) : null;
+  loadCalibrationReport();
   updateSheetUI();
   if (state.settings.mouseEnabled) state.mouseBridge.connect();
   updateMouseBadge();
@@ -1783,6 +1845,7 @@ function init() {
     calibrate: quickCalibrate,
     startWizard: onCalibrate,
     getWizard: () => state.wizard,
+    getCalibrationReport: () => state.calibrationReport,
     getMouse: () => state.mouse,
     getMouseBridge: () => state.mouseBridge,
     getSound: () => state.sound,

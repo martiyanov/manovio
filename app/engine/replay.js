@@ -48,7 +48,7 @@ export function replayRecording(meta, frames, opts = {}) {
   const tap = new TapDetector();
   const kb = new SplitKeyboard({ aspect });
   const profile = meta?.settings?.qwertyProfile;
-  if (profile?.version === 3) {
+  if (profile?.version === 4 || profile?.version === 3) {
     kb.setCalibration(profile);
     tap.applyTuning(profile.tuning);
   }
@@ -121,6 +121,6 @@ export function replayRecording(meta, frames, opts = {}) {
     text,
     raisedFrames,
     lastEvent,
-    hasProfile: Boolean(profile?.version === 3),
+    hasProfile: Boolean(profile?.version === 4 || profile?.version === 3),
   };
 }
