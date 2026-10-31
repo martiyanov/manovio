@@ -46,6 +46,8 @@ const DEFAULT_SETTINGS = {
   qwertyComboMs: 80,
   cameraId: '',
   qwertyProfile: null,
+  tapCount: 0,
+  lastTap: null,
   mouseEnabled: false,
   mouseSens: 400,
   mouseInvertX: false,
@@ -156,6 +158,7 @@ function loadSettings() {
   merged.qwertyComboMs = clampNumber(merged.qwertyComboMs, 40, 150, 80);
   merged.cameraId = typeof merged.cameraId === 'string' ? merged.cameraId : '';
   merged.qwertyProfile = merged.qwertyProfile && typeof merged.qwertyProfile === 'object' ? merged.qwertyProfile : null;
+  if (merged.qwertyProfile && merged.qwertyProfile.version !== 2) merged.qwertyProfile = null;
   merged.mouseEnabled = Boolean(merged.mouseEnabled);
   merged.mouseSens = clampNumber(merged.mouseSens, 100, 1500, 400);
   merged.mouseInvertX = Boolean(merged.mouseInvertX);
@@ -537,6 +540,16 @@ function processQwerty(hands, tMs) {
   }
 
   const taps = state.tap.update(hands, tMs);
+  if (taps.length) {
+    state.tapCount += taps.length;
+    const last = taps[taps.length - 1];
+    state.lastTap = { hand: last.hand, finger: last.finger, speed: last.speed, vy: last.vy, t: tMs };
+    const chip = $('chip-taps');
+    if (chip) {
+      chip.textContent = `тапов: ${state.tapCount}`;
+      chip.title = `последний: ${last.hand}/${last.finger}, скорость ${(last.speed ?? 0).toFixed(1)}`;
+    }
+  }
   let printTaps = taps;
 
   // Мышь: если включена и сервер доступен, тапы мыши-руки — клики,

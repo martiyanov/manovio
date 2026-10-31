@@ -125,7 +125,9 @@ test('калибровка: полный проход rest → raised → rows �
   }
   assert.ok(doneRes?.done, 'мастер завершён');
   const profile = doneRes.profile;
-  assert.equal(profile.rows.length, 8, 'по 8 пальцев размечено');
+  assert.deepEqual(Object.keys(profile.rows).sort(), ['L', 'R'], 'ряды размечены по рукам');
+  assert.equal(profile.rows.L.length, 3, 'три ряда слева');
+  assert.equal(profile.rows.R.length, 3, 'три ряда справа');
   assert.equal(Object.keys(profile.keys).length, 42, '36 колонок + 6 thumb-клавиш');
   assert.equal(profile.taps, 66, 'собраны метрики всех тапов');
   assert.ok(profile.tuning, 'пороги автоподстроены');

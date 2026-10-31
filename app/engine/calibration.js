@@ -244,13 +244,10 @@ export class CalibrationWizard {
       if (tap.hand !== ROLE[target.side]) continue;
       const proj = this.kb.project(tap);
       if (!proj) continue;
-      const size = Math.max(1e-4, proj.size);
       if (target.kind === 'row') {
-        this.rows.push({ side: target.side, finger: target.finger, row: target.row, aNorm: proj.a / size });
-      } else if (target.kind === 'key') {
-        this.keys.push({ id: target.id, aNorm: proj.a / size, b: proj.b });
+        this.rows.push({ side: target.side, finger: target.finger, row: target.row, f: proj.f });
       } else {
-        this.keys.push({ id: target.id, aNorm: 0, b: proj.b });
+        this.keys.push({ id: target.id, f: proj.f, l: proj.l });
       }
       this.samples.push({
         peak: tap.peak ?? tap.speed ?? 0,
@@ -336,42 +333,38 @@ export class CalibrationWizard {
   }
 
   #finalizeProfile() {
-    // Центры рядов: средние по записанным тапам, недостающие — дефолт.
-    const byFinger = new Map();
-    for (const r of this.rows) {
-      const key = `${r.side}:${r.finger}`;
-      if (!byFinger.has(key)) byFinger.set(key, { side: r.side, finger: r.finger, sums: {} });
-      const bucket = byFinger.get(key).sums[r.row] || (byFinger.get(key).sums[r.row] = []);
-      bucket.push(r.aNorm);
-    }
-    const rows = [];
-    for (const { side, finger, sums } of byFinger.values()) {
-      const centersNorm = [0, 1, 2].map((row) => {
-        const arr = sums[row];
-        if (!arr || !arr.length) return DEFAULT_ROWS_NORM[row];
-        return arr.reduce((s, v) => s + v, 0) / arr.length;
+    // Ряды: средние по тапам пользователя, отдельно для каждой руки.
+    // Недостающие ряды берём из текущей геометрии кисти.
+    const rows = { L: [], R: [] };
+    for (const side of SIDES) {
+      const defaults = this.kb.defaultRows ? this.kb.defaultRows(side) : [0.55, 0, -0.55];
+      const learned = [0, 1, 2].map((row) => {
+        const vals = this.rows.filter((r) => r.side === side && r.row === row).map((r) => r.f);
+        if (!vals.length) return defaults[row] ?? 0;
+        return vals.reduce((sum, v) => sum + v, 0) / vals.length;
       });
-      rows.push({ side, finger, centersNorm });
+      rows[side] = [...learned].sort((a, b) => b - a);
     }
 
-    // Центры клавиш: усредняем тапы по каждой клавише.
+    // Центры клавиш: усредняем реальные тапы; это и есть «подстройка
+    // секторов под калибровку».
     const keyAgg = new Map();
     for (const k of this.keys) {
-      if (!keyAgg.has(k.id)) keyAgg.set(k.id, { a: [], b: [] });
-      keyAgg.get(k.id).a.push(k.aNorm);
-      keyAgg.get(k.id).b.push(k.b);
+      if (!keyAgg.has(k.id)) keyAgg.set(k.id, { f: [], l: [] });
+      keyAgg.get(k.id).f.push(k.f);
+      keyAgg.get(k.id).l.push(k.l);
     }
     const keys = {};
-    for (const [id, { a, b }] of keyAgg) {
+    for (const [id, { f, l }] of keyAgg) {
       keys[id] = {
-        aNorm: a.reduce((s, v) => s + v, 0) / a.length,
-        b: b.reduce((s, v) => s + v, 0) / b.length,
+        f: f.reduce((sum, v) => sum + v, 0) / f.length,
+        l: l.reduce((sum, v) => sum + v, 0) / l.length,
       };
     }
 
     const tuning = this.detector?.tuneFromSamples(this.samples) || null;
     return {
-      version: 1,
+      version: 2,
       rows,
       keys,
       tuning,

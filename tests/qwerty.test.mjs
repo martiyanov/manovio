@@ -307,16 +307,10 @@ test('qwerty: сектора широкие и смежные — соседни
 test('qwerty: профиль калибровки сдвигает центры клавиш', () => {
   const kb = new SplitKeyboard();
   kb.calibrate(makeHands());
-  const s = kb.sectors();
-  const home = cellOf(s, 'L', 'index', 0, 1);
-  const id = 'L:index:0:1';
-  // Сдвигаем центр «а» вверх на 0.2 размера кисти (как будто рука так нажимает).
-  const size = kb.pose.L.size;
-  kb.setCalibration({ rows: [], keys: { [id]: { aNorm: 0.2, b: 0.1 } } });
-  const tap = { hand: 'Left', finger: 'index', x: (home.center.x + 0.05), y: home.center.y - 0.1 };
-  const cell = kb.cellFor(tap);
+  const point = kb.pointFor('L', 0, 0);
+  assert.ok(point, 'точка в координатах ладони');
+  kb.setCalibration({ version: 2, rows: {}, keys: { 'L:index:0:1': { f: 0, l: 0 } } });
+  const cell = kb.cellFor({ hand: 'Left', finger: 'index', x: point.x, y: point.y });
   assert.ok(cell, 'клавиша найдена');
-  // при сдвинутом центре «а» точка ближе к «а», а не к верхнему ряду
-  assert.equal(cell.key, 'а');
-  void size;
+  assert.equal(cell.key, 'а', 'тап в выученный центр «а»');
 });
