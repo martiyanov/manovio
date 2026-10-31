@@ -197,8 +197,8 @@ CSS-матрицах), а подписи на оверлее контр-тран
 
 | Команда | Результат |
 |---|---|
-| `npm test` | **61/61** |
-| `node tools/smoke.mjs` (headless Chrome) | **24/24** |
+| `npm test` | **62/62** |
+| `node tools/smoke.mjs` (headless Chrome) | **25/25** |
 | `node tools/qa-probe.mjs` | **22/22** |
 
 Изменённые файлы: `app/engine/pipeline.js`, `app/engine/tap.js`,

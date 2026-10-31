@@ -698,11 +698,27 @@ function downloadCalibrationReport() {
 }
 
 function handleWizardDone(profile) {
+  const report = state.wizard?.report || null;
+  if (profile.sheetMode) {
+    // Проверка печатного листа: геометрию клавиш не трогаем (она задана
+    // гомографией листа), применяем только пороги тап-детектора.
+    state.tap.applyTuning(profile.tuning);
+    if (report) saveCalibrationReport(report);
+    state.wizard = null;
+    state.wizardView = null;
+    state.wizardMessage = '';
+    state.qwertyResolver.reset();
+    state.tap.reset();
+    updateCalibrateButton();
+    const s = profile.diagnostics || {};
+    panels.setLast([], `проверка листа: ${profile.verified ?? 0}/${s.total ?? 0} клавиш, пропущено ${profile.skipped ?? 0}, ошибок ${profile.failed ?? 0}`);
+    addEffect('ЛИСТ OK', 0.5, 0.22, 'ok');
+    return;
+  }
   state.qwerty.setCalibration(profile);
   state.tap.applyTuning(profile.tuning);
   state.settings.qwertyProfile = profile;
   saveSettings();
-  const report = state.wizard?.report || null;
   if (report) saveCalibrationReport(report);
   state.wizard = null;
   state.wizardView = null;
@@ -888,16 +904,31 @@ function onCalibrate() {
     panels.setLast([], state.qwerty.ready ? 'калибровка отменена — клавиатура зафиксирована по текущей позе' : 'калибровка отменена');
     return;
   }
-  state.wizard = new CalibrationWizard(state.qwerty, state.tap);
+  const sheetMode = sheetActive();
+  state.wizard = new CalibrationWizard(
+    state.qwerty,
+    state.tap,
+    sheetMode
+      ? {
+          mapper: (tap) => sheetCellFor(state.settings.sheetMap, tap),
+          skipHome: true,
+          sheetMode: true,
+        }
+      : {},
+  );
   state.wizard.start(state.now || performance.now());
   state.wizardView = state.wizard.view(state.now || performance.now());
-  state.wizardMessage = 'положите руки свободно на стол';
+  state.wizardMessage = sheetMode
+    ? 'проверка печатного листа: нажимайте названные клавиши'
+    : 'положите руки свободно на стол';
   state.tap.reset();
   state.qwertyResolver.reset();
   state.raisedNoticeAt = 0;
   updateCalibrateButton();
   panels.hideBanner();
-  panels.setLast([], 'мастер калибровки: положите обе руки свободно на стол');
+  panels.setLast([], sheetMode
+    ? 'проверка печатного листа: нажимайте названные клавиши'
+    : 'мастер калибровки: положите обе руки свободно на стол');
 }
 
 function pickPointer(hands) {

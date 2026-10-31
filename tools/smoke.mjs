@@ -238,9 +238,22 @@ try {
     window.__tabletype.processDetection({ landmarks: [], handedness: [] }, performance.now() + 200, 16 / 9);
     return { applied, text: window.__tabletype.getText(), keys: projectSheetKeys(map).length };
   });
+  const sheetWizard = await page.evaluate(() => {
+    document.querySelector('#btn-calibrate').click();
+    return {
+      phase: window.__tabletype.state.wizard?.phase,
+      targets: window.__tabletype.state.wizard?.targets.length,
+    };
+  });
   await page.evaluate(() => {
+    document.querySelector('#btn-calibrate').click(); // отмена мастера
     document.querySelector('#btn-sheet-reset').click();
   });
+  if (sheetWizard.phase === 'verify' && sheetWizard.targets === 42) {
+    pass('лист: мастер сразу проверяет клавиши', `${sheetWizard.targets} целей`);
+  } else {
+    fail('лист: мастер не перешёл к проверке', JSON.stringify(sheetWizard));
+  }
   if (sheetTyped.applied && sheetTyped.text === 'а') {
     pass('печатный лист: тап в спроецированную клавишу', `${sheetTyped.keys} клавиш`);
   } else {

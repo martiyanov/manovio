@@ -60,6 +60,11 @@ export class CalibrationWizard {
     this.restHoldMs = opts.restHoldMs ?? 900;
     this.maxAttempts = opts.maxAttempts ?? 3;
     this.tapTimeoutMs = opts.tapTimeoutMs ?? 6000;
+    // Печатный лист: тап маппится гомографией листа, а не геометрией кисти;
+    // шаг свободных рук не нужен — сразу проверяем напечатанные клавиши.
+    this.mapper = typeof opts.mapper === 'function' ? opts.mapper : (tap) => this.kb.cellFor(tap);
+    this.skipHome = Boolean(opts.skipHome);
+    this.sheetMode = Boolean(opts.sheetMode);
     this.reset();
   }
 
@@ -87,10 +92,16 @@ export class CalibrationWizard {
 
   start(nowMs = 0) {
     this.reset();
-    this.phase = 'rest';
     this.startedAt = nowMs;
     this.lastNow = nowMs;
     this.targetT0 = nowMs;
+    if (this.skipHome) {
+      this.phase = 'verify';
+      this.targets = this.#buildTargets();
+      this.idx = 0;
+    } else {
+      this.phase = 'rest';
+    }
   }
 
   cancel() {
@@ -215,7 +226,7 @@ export class CalibrationWizard {
   #handleTap(tap, nowMs) {
     const target = this.target;
     if (!target) return { advanced: false, message: 'проверка завершена' };
-    const cell = this.kb.cellFor(tap);
+    const cell = this.mapper(tap);
     const expected = target.token || target.key;
     const got = cell ? cell.token || cell.key : null;
     const proj = this.kb.project(tap);
@@ -385,6 +396,7 @@ export class CalibrationWizard {
       skipped: summary.skipped,
       failed: summary.failed,
       diagnostics: summary,
+      sheetMode: this.sheetMode,
       createdAt: new Date().toISOString(),
     };
   }

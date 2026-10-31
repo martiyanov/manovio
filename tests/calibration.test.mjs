@@ -190,3 +190,39 @@ test('калибровка: пропуск и отмена', () => {
   assert.equal(wiz.phase, 'idle');
   assert.equal(wiz.active, false);
 });
+
+test('калибровка с печатным листом: сразу проверка клавиш, без шага рук', () => {
+  const kb = new SplitKeyboard();
+  const tap = new TapDetector();
+  const calls = [];
+  const wiz = new CalibrationWizard(kb, tap, {
+    skipHome: true,
+    sheetMode: true,
+    mapper: (event) => {
+      calls.push(event);
+      return { key: event.expectKey ?? null, token: event.expectToken ?? null };
+    },
+  });
+  wiz.start(0);
+  assert.equal(wiz.phase, 'verify', 'лист: сразу проверка');
+  assert.equal(wiz.targets.length, 42);
+  const target = wiz.target;
+  const res = wiz.update(
+    {},
+    [{
+      x: 0.5,
+      y: 0.5,
+      hand: 'Left',
+      finger: target.finger,
+      t: 100,
+      expectKey: target.token ? null : target.key,
+      expectToken: target.token ?? null,
+    }],
+    100,
+  );
+  assert.equal(res.done, false);
+  assert.equal(wiz.idx, 1, 'клавиша подтверждена');
+  assert.equal(wiz.diagnostics.at(-1).status, 'ok');
+  assert.equal(calls.length, 1, 'использован маппер листа');
+  wiz.cancel();
+});
