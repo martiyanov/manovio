@@ -197,7 +197,7 @@ export class HandAnalyzer {
       raws[f] = raw;
       let st = state[f];
       if (!st || tSec - st.t > 0.4) {
-        st = state[f] = { t: tSec, raw, spHist: [], vzHist: [], ext: null };
+        st = state[f] = { t: tSec, raw, spHist: [], vzHist: [], vyHist: [], ext: null };
       }
       deltas[f] = {
         dx: raw[0] - st.raw[0],
@@ -228,10 +228,15 @@ export class HandAnalyzer {
       const relZ = d.dz - mz;
       const speedRaw = Math.hypot(relX, relY, relZ) / dt / safeScale;
       const vzRaw = relZ / dt / safeScale;
+      // Вертикальная скорость: +y на экране = вниз, к столу. Не зависит от
+      // знака/шумности MediaPipe z, поэтому это надёжный признак удара.
+      const vyRaw = relY / dt / safeScale;
       st.spHist.push(speedRaw);
       if (st.spHist.length > 3) st.spHist.shift();
       st.vzHist.push(vzRaw);
       if (st.vzHist.length > 3) st.vzHist.shift();
+      st.vyHist.push(vyRaw);
+      if (st.vyHist.length > 3) st.vyHist.shift();
       const dExt = st.ext == null ? null : (ext - st.ext) / dt;
       out[f] = {
         ext,
@@ -240,6 +245,8 @@ export class HandAnalyzer {
         speedRaw,
         vz: median3(st.vzHist),
         vzRaw,
+        vy: median3(st.vyHist),
+        vyRaw,
         rawTip: raw,
         // Позиция для сетки/оверлея: зеркальная, как на экране.
         displayTip: { x: 1 - raw[0] / aspect, y: raw[1] },

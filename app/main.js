@@ -15,6 +15,9 @@ import { TextEngine } from './engine/text.js';
 import { TapDetector, DwellSelector } from './engine/tap.js';
 import { buildGrid, hitTest, fitGridRectFromHands, DEFAULT_GRID_RECT } from './engine/layout.js';
 import { SplitKeyboard, QwertyResolver } from './engine/qwerty.js';
+import { CalibrationWizard } from './engine/calibration.js';
+import { MouseMode } from './engine/mouse.js';
+import { MouseBridge } from './ui/mouse.js';
 import { demoFrames } from './engine/synth.js';
 import { drawOverlay, syncCanvas } from './ui/overlay.js';
 import { Panels } from './ui/panels.js';
@@ -40,6 +43,11 @@ const DEFAULT_SETTINGS = {
   qwertyRelocateMs: 3000,
   qwertyComboMs: 80,
   cameraId: '',
+  qwertyProfile: null,
+  mouseEnabled: false,
+  mouseSens: 400,
+  mouseInvertX: false,
+  mouseInvertY: false,
   settingsVersion: 2,
 };
 
@@ -63,7 +71,13 @@ const state = {
   qwerty: null,
   qwertyResolver: null,
   qwertyStatus: null,
+  wizard: null,
+  wizardView: null,
+  wizardMessage: '',
+  raisedNoticeAt: 0,
   cameraDevices: [],
+  mouse: new MouseMode(),
+  mouseBridge: new MouseBridge(),
   hands: { Left: null, Right: null },
   pointer: null,
   hoverCell: null,
@@ -133,6 +147,11 @@ function loadSettings() {
   merged.qwertyRelocateMs = clampNumber(merged.qwertyRelocateMs, 1000, 6000, 3000);
   merged.qwertyComboMs = clampNumber(merged.qwertyComboMs, 40, 150, 80);
   merged.cameraId = typeof merged.cameraId === 'string' ? merged.cameraId : '';
+  merged.qwertyProfile = merged.qwertyProfile && typeof merged.qwertyProfile === 'object' ? merged.qwertyProfile : null;
+  merged.mouseEnabled = Boolean(merged.mouseEnabled);
+  merged.mouseSens = clampNumber(merged.mouseSens, 100, 1500, 400);
+  merged.mouseInvertX = Boolean(merged.mouseInvertX);
+  merged.mouseInvertY = Boolean(merged.mouseInvertY);
   merged.swapHands = Boolean(merged.swapHands);
   merged.showSkeleton = Boolean(merged.showSkeleton);
   merged.tapEnabled = Boolean(merged.tapEnabled);
@@ -186,6 +205,13 @@ function createEngine() {
   state.qwerty = new SplitKeyboard({ relocateMs: s.qwertyRelocateMs });
   state.qwertyResolver = new QwertyResolver(state.qwerty, { windowMs: s.qwertyComboMs });
   state.qwertyStatus = state.qwerty.status();
+  if (s.qwertyProfile) {
+    state.qwerty.setCalibration(s.qwertyProfile);
+    state.tap.applyTuning(s.qwertyProfile.tuning);
+  }
+  state.mouse.sens = s.mouseSens;
+  state.mouse.invertX = s.mouseInvertX;
+  state.mouse.invertY = s.mouseInvertY;
 }
 
 function syncSettingsUI() {
@@ -204,6 +230,11 @@ function syncSettingsUI() {
   $('set-tap').checked = s.tapEnabled;
   $('set-tap-sens').value = s.tapSensitivity;
   $('out-tap').textContent = s.tapSensitivity.toFixed(1);
+  $('set-mouse').checked = s.mouseEnabled;
+  $('set-mouse-sens').value = s.mouseSens;
+  $('out-mouse-sens').textContent = String(Math.round(s.mouseSens));
+  $('set-mouse-invx').checked = s.mouseInvertX;
+  $('set-mouse-invy').checked = s.mouseInvertY;
   $('set-qwerty-relocate').value = s.qwertyRelocateMs / 1000;
   $('out-qwerty-relocate').textContent = (s.qwertyRelocateMs / 1000).toFixed(1);
   $('set-qwerty-combo').value = s.qwertyComboMs;
@@ -235,6 +266,7 @@ function setMode(mode) {
   state.pointer = null;
   state.pressedCellId = null;
   panels.setMode(state.mode);
+  updateCalibrateButton();
   if (state.mode === 'grid') state.grid = buildGrid(state.settings.gridRect, state.lang);
   if (state.mode === 'qwerty') {
     panels.setLast(
@@ -405,18 +437,112 @@ function processGrid(hands, tMs) {
 // QWERTY-режим: сектора под пальцами, тапы, комбо, 3-секундная стабильность
 // ---------------------------------------------------------------------------
 
+function mouseHands(hands) {
+  const out = [];
+  for (const role of ['Left', 'Right']) {
+    const hand = hands?.[role];
+    if (!hand) continue;
+    const fingers = {};
+    for (const f of ['thumb', 'index', 'middle', 'ring', 'pinky']) {
+      const tip = hand.tips?.[f];
+      if (!tip) continue;
+      const m = hand.fingers?.[f];
+      fingers[f] = { tip, tipSpeed: m?.tipSpeed ?? 0, speed: m?.tipSpeed ?? 0 };
+    }
+    out.push({
+      side: role === 'Left' ? 'L' : 'R',
+      center: { x: hand.palm.x, y: hand.palm.y },
+      size: Math.max(1e-3, hand.handScale),
+      fingers,
+    });
+  }
+  return out;
+}
+
+function updateMouseBadge() {
+  const badge = $('mouse-badge');
+  if (badge) badge.hidden = !state.mouse.active;
+  const status = $('mouse-status');
+  if (status) {
+    status.textContent = state.mouseBridge.status + (state.mouse.active ? ' · мышь включена' : '');
+  }
+}
+
 function processQwerty(hands, tMs) {
   const kb = state.qwerty;
   kb.aspect = state.aspect;
+
+  // Мастер калибровки: в это время тапы идут в мастер, а не в текст.
+  if (state.wizard) {
+    const taps = state.tap.update(hands, tMs);
+    const res = state.wizard.update(hands, taps, tMs);
+    state.wizardMessage = res.message || '';
+    state.wizardView = res.done ? null : state.wizard.view(tMs);
+    if (res.done) {
+      const profile = res.profile;
+      state.qwerty.setCalibration(profile);
+      state.tap.applyTuning(profile.tuning);
+      state.settings.qwertyProfile = profile;
+      saveSettings();
+      state.wizard = null;
+      state.wizardView = null;
+      state.wizardMessage = '';
+      state.qwertyResolver.reset();
+      state.tap.reset();
+      updateCalibrateButton();
+      const tuned = profile.tuning ? 'пороги подстроены' : 'пороги базовые';
+      panels.setLast([], `калибровка сохранена: ${profile.keysCalibrated || 0} клавиш, ${profile.taps} тапов, ${tuned}`);
+      addEffect('CAL OK', 0.5, 0.22, 'ok');
+    }
+    return;
+  }
+
   kb.track(hands, tMs);
   state.qwertyStatus = kb.status(tMs);
 
+  // Руки подняты (как в фазе 2 калибровки) — тапы не печатаем.
+  if (kb.isRaised(hands)) {
+    if (tMs - state.raisedNoticeAt > 1500) {
+      state.raisedNoticeAt = tMs;
+      addEffect('руки подняты', 0.5, 0.22, 'error');
+      panels.setLast([], 'руки подняты над столом — положите их на стол, чтобы печатать');
+    }
+    state.qwertyResolver.dropStale(tMs);
+    return;
+  }
+
   const taps = state.tap.update(hands, tMs);
+  let printTaps = taps;
+
+  // Мышь: если включена и сервер доступен, тапы мыши-руки — клики,
+  // движение кисти — курсор. Пока мышь активна, печать приостановлена.
+  if (state.settings.mouseEnabled && state.mouseBridge.connected) {
+    const mres = state.mouse.update(tMs, mouseHands(hands), taps, (side) => {
+      const role = side === 'L' ? 'Left' : 'Right';
+      return !kb.isSideRaised(side, hands?.[role]);
+    });
+    if (mres.toggled) {
+      addEffect(mres.active ? 'МЫШЬ ВКЛ' : 'МЫШЬ ВЫКЛ', 0.5, 0.2, 'ok');
+      updateMouseBadge();
+    }
+    if (mres.active) {
+      if (!mres.paused) {
+        if (mres.move) state.mouseBridge.send({ type: 'move', dx: mres.move.dx, dy: mres.move.dy });
+        if (mres.scrollLines) state.mouseBridge.send({ type: 'scroll', dy: mres.scrollLines });
+        if (mres.click) state.mouseBridge.send({ type: 'click', button: mres.click });
+      }
+      printTaps = [];
+    }
+  } else if (state.mouse.active) {
+    state.mouse.deactivate();
+    updateMouseBadge();
+  }
+
   if (taps.length) {
     // Любой тап замораживает позу клавиатуры: во время удара пальцы
     // смещаются, и клавиши не должны ехать за ними.
     kb.freeze(tMs);
-    for (const tap of taps) {
+    for (const tap of printTaps) {
       const side = tap.hand === 'Right' ? 'R' : 'L';
       const st = state.qwertyStatus.sides[side];
       if (!st?.ready || st.misaligned) {
@@ -473,36 +599,48 @@ function qwertyView() {
   };
 }
 
+function quickCalibrate() {
+  // Быстрая фиксация позы (debug/тесты/smoke): профиль, если есть, уже в памяти.
+  state.qwerty.aspect = state.aspect;
+  const done = state.qwerty.calibrate(state.hands, state.now);
+  if (done.L || done.R) {
+    state.qwertyResolver.reset();
+    state.tap.reset();
+    state.qwertyStatus = state.qwerty.status(state.now);
+  }
+  return done;
+}
+
+function updateCalibrateButton() {
+  const btn = $('btn-calibrate');
+  if (btn) {
+    btn.textContent = state.wizard ? 'мастер: отмена' : state.mode === 'qwerty' ? 'мастер калибровки' : 'калибровать';
+  }
+  const skip = $('btn-wizard-skip');
+  if (skip) skip.hidden = !state.wizard;
+}
+
 function onCalibrate() {
-  if (state.mode === 'qwerty') {
-    state.qwerty.aspect = state.aspect;
-    const done = state.qwerty.calibrate(state.hands, state.now);
-    if (done.L || done.R) {
-      state.qwertyResolver.reset();
-      state.tap.reset();
-      state.qwertyStatus = state.qwerty.status(state.now);
-      const what =
-        done.L && done.R
-          ? 'клавиатура зафиксирована'
-          : done.L
-            ? 'левая клавиатура зафиксирована'
-            : 'правая клавиатура зафиксирована';
-      addEffect('OK', 0.5, 0.25, 'ok');
-      panels.setLast([], `${what} — тапайте пальцами по секторам`);
-      panels.hideBanner();
-    } else {
-      panels.showBanner(
-        'Нет рук в кадре',
-        'Покажите обе руки ладонями к камере, затем нажмите «калибровать QWERTY» ещё раз.',
-      );
-    }
+  if (state.mode !== 'qwerty') setMode('qwerty');
+  if (state.wizard) {
+    state.wizard.cancel();
+    state.wizard = null;
+    state.wizardView = null;
+    state.wizardMessage = '';
+    updateCalibrateButton();
+    panels.setLast([], state.qwerty.ready ? 'калибровка отменена — клавиатура зафиксирована по текущей позе' : 'калибровка отменена');
     return;
   }
-  if (state.mode === 'grid') {
-    calibrateGrid();
-    return;
-  }
-  panels.showBanner('В режиме аккордов калибровка не нужна', 'Переключитесь на QWERTY или сетку.');
+  state.wizard = new CalibrationWizard(state.qwerty, state.tap);
+  state.wizard.start(state.now || performance.now());
+  state.wizardView = state.wizard.view(state.now || performance.now());
+  state.wizardMessage = 'положите руки на стол';
+  state.tap.reset();
+  state.qwertyResolver.reset();
+  state.raisedNoticeAt = 0;
+  updateCalibrateButton();
+  panels.hideBanner();
+  panels.setLast([], 'мастер калибровки: положите обе руки на стол');
 }
 
 function pickPointer(hands) {
@@ -956,6 +1094,8 @@ function draw(now) {
     hands: state.hands,
     grid: state.grid,
     qwerty: qwertyView(),
+    wizard: state.wizardView,
+    mouse: state.mouse.active ? state.mouse : null,
     hoverCellId: state.hoverCell ? state.hoverCell.id : null,
     dwellProgress: state.dwellProgress,
     pressedCellId: state.pressedCellId,
@@ -977,6 +1117,11 @@ function updatePanels(now) {
   if (now - state.lastPanelAt < 100) return;
   state.lastPanelAt = now;
   panels.setFps(state.fps);
+  updateMouseBadge();
+  if (state.wizard) {
+    panels.setLast([], state.wizardMessage || 'калибровка…');
+    updateCalibrateButton();
+  }
   const code = codeFromBits(bitsFromHands(state.hands));
   state.chordCode = code;
   panels.setHands(state.hands, code);
@@ -1074,6 +1219,16 @@ function bindUI() {
 
   $('btn-demo').addEventListener('click', () => (state.demo ? stopDemo() : startDemo()));
   $('btn-calibrate').addEventListener('click', onCalibrate);
+  $('btn-wizard-skip').addEventListener('click', () => {
+    if (!state.wizard) return;
+    state.wizard.skip(state.now);
+    state.wizardView = state.wizard.active ? state.wizard.view(state.now) : null;
+  });
+  $('btn-calib-reset').addEventListener('click', () => {
+    state.settings.qwertyProfile = null;
+    saveSettings();
+    location.reload();
+  });
   $('cam-select').addEventListener('change', async (event) => {
     state.settings.cameraId = event.target.value || '';
     saveSettings();
@@ -1081,6 +1236,35 @@ function bindUI() {
     await restartCamera(state.settings.cameraId);
     panels.setLast([], state.settings.cameraId ? 'камера переключена' : 'камера по умолчанию');
   });
+  $('set-mouse').addEventListener('change', (event) => {
+    state.settings.mouseEnabled = event.target.checked;
+    saveSettings();
+    if (event.target.checked) {
+      state.mouseBridge.connect();
+    } else {
+      state.mouseBridge.close();
+      state.mouse.deactivate();
+    }
+    updateMouseBadge();
+  });
+  bindRange('set-mouse-sens', 'out-mouse-sens', {
+    key: 'mouseSens',
+    fmt: (v) => String(Math.round(v)),
+    apply: (v) => {
+      state.mouse.sens = v;
+    },
+  });
+  $('set-mouse-invx').addEventListener('change', (event) => {
+    state.settings.mouseInvertX = event.target.checked;
+    state.mouse.invertX = event.target.checked;
+    saveSettings();
+  });
+  $('set-mouse-invy').addEventListener('change', (event) => {
+    state.settings.mouseInvertY = event.target.checked;
+    state.mouse.invertY = event.target.checked;
+    saveSettings();
+  });
+
   if (navigator.mediaDevices?.addEventListener) {
     navigator.mediaDevices.addEventListener('devicechange', () => {
       refreshCameraSelect().catch(() => {});
@@ -1280,6 +1464,10 @@ function init() {
 
   if (state.mode === 'grid') panels.setMode('grid');
 
+  state.mouseBridge.onStatus = () => updateMouseBadge();
+  if (state.settings.mouseEnabled) state.mouseBridge.connect();
+  updateMouseBadge();
+
   startLoop();
   initCamera();
   initModel();
@@ -1302,7 +1490,11 @@ function init() {
     downloadRecording,
     getText: () => state.text.text,
     getQwerty: () => state.qwerty,
-    calibrate: onCalibrate,
+    calibrate: quickCalibrate,
+    startWizard: onCalibrate,
+    getWizard: () => state.wizard,
+    getMouse: () => state.mouse,
+    getMouseBridge: () => state.mouseBridge,
     refreshCameraSelect,
     restartCamera,
   };
@@ -1330,6 +1522,9 @@ function releaseResources() {
   cameraReady = false;
 }
 
-window.addEventListener('pagehide', releaseResources);
+window.addEventListener('pagehide', () => {
+  releaseResources();
+  state.mouseBridge.close();
+});
 
 init();

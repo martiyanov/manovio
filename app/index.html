@@ -38,6 +38,7 @@
               </div>
             </div>
             <div class="demo-badge" id="demo-badge" hidden>ДЕМО БЕЗ КАМЕРЫ</div>
+            <div class="demo-badge mouse-badge" id="mouse-badge" hidden>🖱 МЫШЬ</div>
             <div class="banner" id="banner" hidden>
               <b id="banner-title">Ошибка</b>
               <p id="banner-text"></p>
@@ -51,7 +52,8 @@
               <button type="button" data-mode="grid">Сетка</button>
             </div>
             <button type="button" class="btn btn-accent" id="btn-demo">▶ демо без камеры</button>
-            <button type="button" class="btn" id="btn-calibrate">калибровать QWERTY</button>
+            <button type="button" class="btn" id="btn-calibrate">мастер калибровки</button>
+            <button type="button" class="btn" id="btn-wizard-skip" hidden>пропустить</button>
             <button type="button" class="btn" id="btn-swap" title="Поменять руки (если Л и П перепутаны)">Л↔П</button>
             <button type="button" class="btn" id="btn-record"><span class="rec-dot"></span>запись</button>
             <button type="button" class="btn" id="btn-export" disabled>⬇ данные</button>
@@ -158,6 +160,38 @@
               Комбо: правые указательный+средний — ⌫; левые указательный+средний — ⏎;
               оба указательных — пробел; оба больших — shift; левые безымянный+мизинец — «!»;
               правые безымянный+мизинец — «?».
+            </p>
+            <button type="button" class="btn" id="btn-calib-reset">сбросить профиль калибровки</button>
+          </section>
+
+          <section class="settings-block">
+            <h3>Мышь</h3>
+            <p class="muted small">
+              Управление системным курсором одной рукой. Нужен локальный сервер мыши
+              (запускается отдельно, см. README). Щипок — вкл/выкл, курсор — центр ладони.
+            </p>
+            <label class="setting-row setting-check">
+              <input type="checkbox" id="set-mouse" />
+              <span>включить управление курсором</span>
+            </label>
+            <div class="setting-row">
+              <span>сервер: <b id="mouse-status">выкл</b></span>
+            </div>
+            <label class="setting-row">
+              <span>Чувствительность курсора <output id="out-mouse-sens">400</output></span>
+              <input type="range" id="set-mouse-sens" min="100" max="1500" step="50" value="400" />
+            </label>
+            <label class="setting-row setting-check">
+              <input type="checkbox" id="set-mouse-invx" />
+              <span>инвертировать X (лево-право)</span>
+            </label>
+            <label class="setting-row setting-check">
+              <input type="checkbox" id="set-mouse-invy" />
+              <span>инвертировать Y (вверх-вниз)</span>
+            </label>
+            <p class="muted small">
+              Тап указательным — левый клик; указательный+средний — правый; качание
+              среднего — скролл. Подняли руку — курсор замирает.
             </p>
           </section>
 

@@ -186,13 +186,14 @@ test('qwerty: пока рука не на месте — тапы игнорир
   const home = cellOf(s, 'L', 'index', 0, 1).center;
 
   // Сильный сдвиг: клавиатура осталась на месте, тап не должен печатать.
+  const before = { x: kb.pose.L.wrist.x, y: kb.pose.L.wrist.y };
   const moved = makeHands({ dx: 0.45 });
   kb.track(moved, 100);
   assert.equal(kb.cellFor({ hand: 'Left', finger: 'index', x: home.x, y: home.y }), null, 'позиция уехала');
 
   // 3 секунды покоя — переезд, снова можно печатать.
   for (let t = 100; t <= 3300; t += 100) kb.track(moved, t);
-  assert.equal(kb.cellFor({ hand: 'Left', finger: 'index', x: home.x, y: home.y }), null, 'старые координаты больше не наши');
+  assert.ok(Math.abs(kb.pose.L.wrist.x - (before.x + 0.45 * ASPECT)) < 0.01, 'поза переехала вслед за рукой');
   const s2 = kb.sectors();
   assert.ok(kb.cellFor({ hand: 'Left', finger: 'index', x: cellOf(s2, 'L', 'index', 0, 1).center.x, y: cellOf(s2, 'L', 'index', 0, 1).center.y }));
 
@@ -248,4 +249,74 @@ test('qwerty resolver: без клавиатуры тап не печатает'
   const res = resolver.flush(100);
   assert.equal(res.kind, 'miss');
   assert.deepEqual(res.tokens, []);
+});
+
+test('qwerty: нет мёртвых зон — любая точка под пальцем даёт ближайшую клавишу', () => {
+  const kb = new SplitKeyboard();
+  kb.calibrate(makeHands());
+  for (const side of ['L', 'R']) {
+    for (const finger of ['index', 'middle', 'ring', 'pinky', 'thumb']) {
+      for (let x = 0.02; x < 0.98; x += 0.12) {
+        for (let y = 0.1; y < 0.98; y += 0.12) {
+          const cell = kb.cellFor({ hand: ROLE[side], finger, x, y });
+          assert.ok(cell, `нет клавиши ${side}:${finger} в (${x.toFixed(2)}, ${y.toFixed(2)})`);
+        }
+      }
+    }
+  }
+});
+
+test('qwerty: сектора широкие и смежные — соседние ряды делят границу', () => {
+  const kb = new SplitKeyboard();
+  kb.calibrate(makeHands());
+  const sectors = kb.sectors();
+  const byId = new Map(sectors.columns.map((c) => [c.id, c]));
+  const close = (p, q) => Math.hypot(p.x - q.x, p.y - q.y) < 1e-9;
+  const same = (a, b) => (close(a[0], b[0]) && close(a[1], b[1])) || (close(a[0], b[1]) && close(a[1], b[0]));
+
+  for (const side of ['L', 'R']) {
+    for (const finger of ['index', 'middle', 'ring', 'pinky']) {
+      const extras = [...new Set(sectors.columns.filter((c) => c.side === side && c.finger === finger).map((c) => c.extra))];
+      for (const extra of extras) {
+        for (let row = 0; row < 2; row++) {
+          const far = byId.get(`${side}:${finger}:${extra}:${row}`);
+          const near = byId.get(`${side}:${finger}:${extra}:${row + 1}`);
+          assert.ok(same([far.points[2], far.points[3]], [near.points[0], near.points[1]]), `ряды ${side}:${finger}:${extra} ${row}-${row + 1} не смежные`);
+        }
+      }
+      // base и extra-колонка делят боковую границу
+      const base = sectors.columns.filter((c) => c.side === side && c.finger === finger && c.extra === 0);
+      const inner = sectors.columns.filter((c) => c.side === side && c.finger === finger && c.extra === 1);
+      const outer = sectors.columns.filter((c) => c.side === side && c.finger === finger && c.extra === -1);
+      for (let row = 0; row < 3; row++) {
+        if (inner.length) {
+          const b = base.find((c) => c.row === row);
+          const e = inner.find((c) => c.row === row);
+          assert.ok(same([b.points[1], b.points[2]], [e.points[0], e.points[3]]), `inner-колонка ${side}:${finger}:${row} не смежная`);
+        }
+        if (outer.length) {
+          const b = base.find((c) => c.row === row);
+          const e = outer.find((c) => c.row === row);
+          assert.ok(same([b.points[0], b.points[3]], [e.points[1], e.points[2]]), `outer-колонка ${side}:${finger}:${row} не смежная`);
+        }
+      }
+    }
+  }
+});
+
+test('qwerty: профиль калибровки сдвигает центры клавиш', () => {
+  const kb = new SplitKeyboard();
+  kb.calibrate(makeHands());
+  const s = kb.sectors();
+  const home = cellOf(s, 'L', 'index', 0, 1);
+  const id = 'L:index:0:1';
+  // Сдвигаем центр «а» вверх на 0.2 размера кисти (как будто рука так нажимает).
+  const size = kb.pose.L.size;
+  kb.setCalibration({ rows: [], keys: { [id]: { aNorm: 0.2, b: 0.1 } } });
+  const tap = { hand: 'Left', finger: 'index', x: (home.center.x + 0.05), y: home.center.y - 0.1 };
+  const cell = kb.cellFor(tap);
+  assert.ok(cell, 'клавиша найдена');
+  // при сдвинутом центре «а» точка ближе к «а», а не к верхнему ряду
+  assert.equal(cell.key, 'а');
+  void size;
 });

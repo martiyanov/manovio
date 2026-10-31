@@ -1,44 +1,50 @@
 /**
- * Детектор тапов v2: конечный автомат ARM -> PEAK -> EMIT на каждый палец.
+ * Детектор тапов v3: конечный автомат ARM -> PEAK -> EMIT на каждый палец.
  *
- * Физика (перенесено из проекта «Буки» js/tap.js): палец бьёт по столу —
- * кончик разгоняется вниз (по z к столу) и резко тормозит. Любой паттерн
- * лишь «взводит» палец (ARM), эмиссия всегда одна — в момент торможения
- * (EMIT), позиция события берётся по СЫРОЙ точке в этот момент.
+ * Отличия от v2 (источник идеи — «Буки» js/tap.js):
+ *  - удар распознаётся по СКОРОСТИ ВНИЗ (vy, +y на экране) — это не зависит
+ *    от знака и шумности MediaPipe z; z используется как дополнительный
+ *    признак (направление можно откалибровать, zSign);
+ *  - пороги по умолчанию ниже (реальные тапы на камере слабее синтетики);
+ *  - любое резкое торможение или разворот вверх после разгона вниз
+ *    эмитит событие (тап = вниз + остановка/возврат);
+ *  - `tuneFromSamples()` — автоподстройка порогов и знаков по тапам,
+ *    собранным в мастере калибровки;
+ *  - событие contains метрики (peak, vy, vz) — нужны калибровке.
  *
- * Взвод возможен тремя способами:
- *  - сгиб: dExt <= -порога при заметной скорости (аккордный режим);
- *  - удар с ходом: скорость кончика >= strikeTh и движение вниз по z (vzRaw);
- *  - вертикальный удар на месте: пик скорости по z >= zStrikeTh.
- *
- * Почему так, а не «горб по y», как в v1: удар по столу — это прежде всего
- * резкое торможение и движение по глубине, а перенос руки даёт похожий по y
- * паттерн. Скорости считаются по сырым точкам с медианой-3 (pipeline.js),
- * а перенос кисти компенсируется медианным сдвигом пяти пальцев — поэтому
- * неподвижные соседи и движение всей руки не дают ложных тапов.
- *
- * Настройки порогов выведены в UI («чувствительность»); значения выверены
- * e2e-симулятором (tests/engine.test.mjs).
+ * Модуль чистый (без DOM), вход — метрики пальцев из pipeline.js.
  */
 
 const FINGERS = ['thumb', 'index', 'middle', 'ring', 'pinky'];
 
 const DEFAULT_TAP = {
   dExtTh: 1.5, // порог сгиба, 1/с
-  tipSpeedTh: 2.5, // скорость кончика для «сгиба», размеров кисти/с
-  strikeTh: 4.0, // скорость удара с ходом, размеров кисти/с
-  vzTh: 1.0, // скорость по z к столу, размеров кисти/с
-  zStrikeTh: 2.0, // пик вертикальной скорости, размеров кисти/с
-  emitPeakTh: 2.8, // минимальный пик для эмиссии
-  armTimeoutMs: 250, // разогнались, но удара не вышло — это движение
-  refractoryMs: 180, // один палец не печатает чаще ~5 раз/с
-  missingResetMs: 200, // пропажа пальца дольше — старые скорости не в счёт
+  tipSpeedTh: 2.0, // скорость кончика для «сгиба»
+  strikeTh: 2.6, // скорость удара вниз
+  vyTh: 0.8, // скорость по y вниз (к столу)
+  vzTh: 0.6, // скорость по z (если знак известен)
+  zStrikeTh: 1.6, // пик вертикальной скорости для «удара на месте»
+  emitPeakTh: 1.8, // минимальный пик для эмиссии
+  armTimeoutMs: 300, // разгон без торможения — это движение, а не тап
+  refractoryMs: 150, // один палец не печатает чаще ~6 раз/с
+  missingResetMs: 220, // пропажа пальца дольше — старые скорости не в счёт
 };
+
+const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+function percentile(values, p) {
+  const arr = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+  if (!arr.length) return 0;
+  const idx = clamp(Math.floor(arr.length * p), 0, arr.length - 1);
+  return arr[idx];
+}
 
 export class TapDetector {
   constructor(opts = {}) {
     this.base = { ...DEFAULT_TAP, ...opts };
     this.sensitivity = 1;
+    this.zSign = 1;
+    this.vySign = 1;
     this.states = new Map();
     this.#applySensitivity();
   }
@@ -48,12 +54,11 @@ export class TapDetector {
   }
 
   /**
-   * Чувствительность 1 — дефолт; >1 — ниже пороги (тапы ловятся легче),
-   * <1 — строже. Направление удара (vzTh) не масштабируется, чтобы не
-   * ловить возврат пальца.
+   * Чувствительность 1 — дефолт; >1 — ниже пороги (ловится легче),
+   * <1 — строже. Направления (vy/z) не масштабируются.
    */
   setSensitivity(mult = 1) {
-    const m = Math.max(0.4, Math.min(2.5, Number(mult) || 1));
+    const m = clamp(Number(mult) || 1, 0.4, 2.5);
     this.sensitivity = m;
     this.#applySensitivity();
   }
@@ -65,17 +70,68 @@ export class TapDetector {
       dExtTh: this.base.dExtTh / m,
       tipSpeedTh: this.base.tipSpeedTh / m,
       strikeTh: this.base.strikeTh / m,
-      emitPeakTh: this.base.emitPeakTh / m,
+      vyTh: this.base.vyTh / m,
+      vzTh: this.base.vzTh / m,
       zStrikeTh: this.base.zStrikeTh / m,
+      emitPeakTh: this.base.emitPeakTh / m,
     };
+  }
+
+  /** Снимок настроек — сохраняется в профиль калибровки. */
+  snapshot() {
+    return {
+      ...this.base,
+      sensitivity: this.sensitivity,
+      zSign: this.zSign,
+      vySign: this.vySign,
+    };
+  }
+
+  applyTuning(tuning) {
+    if (!tuning) return false;
+    const keys = ['dExtTh', 'tipSpeedTh', 'strikeTh', 'vyTh', 'vzTh', 'zStrikeTh', 'emitPeakTh', 'armTimeoutMs', 'refractoryMs'];
+    for (const key of keys) {
+      if (Number.isFinite(tuning[key])) this.base[key] = tuning[key];
+    }
+    this.zSign = tuning.zSign === -1 ? -1 : 1;
+    this.vySign = tuning.vySign === -1 ? -1 : 1;
+    if (Number.isFinite(tuning.sensitivity)) this.sensitivity = clamp(tuning.sensitivity, 0.4, 2.5);
+    this.#applySensitivity();
+    return true;
+  }
+
+  /**
+   * Автоподстройка по реальным тапам из калибровки.
+   * samples: [{peak, peakVy, peakVz, vy, vz}] — метрики событий.
+   * Берём нижний процентиль, чтобы ловить и слабые тапы пользователя.
+   */
+  tuneFromSamples(samples = []) {
+    const arr = samples.filter((s) => Number.isFinite(s?.peak));
+    if (arr.length < 4) return null;
+    const peaks = arr.map((s) => s.peak);
+    const peakVy = arr.map((s) => s.peakVy ?? Math.max(0, s.vy ?? 0));
+    const peakVz = arr.map((s) => Math.abs(s.peakVz ?? s.vz ?? 0));
+    const vyMed = percentile(arr.map((s) => s.vy ?? 0), 0.5);
+    const vzMed = percentile(arr.map((s) => s.vz ?? 0), 0.5);
+
+    if (vyMed < -0.2) this.vySign = -1;
+    if (Math.abs(vzMed) > 0.25) this.zSign = vzMed < 0 ? -1 : 1;
+
+    const p30 = percentile(peaks, 0.3);
+    this.base.strikeTh = clamp(p30 * 0.7, 1.1, 4.2);
+    this.base.emitPeakTh = clamp(p30 * 0.55, 0.9, 3.2);
+    this.base.vyTh = clamp(Math.max(0.35, percentile(peakVy, 0.3) * 0.5), 0.35, 2.6);
+    this.base.vzTh = clamp(Math.max(0.3, percentile(peakVz, 0.3) * 0.5), 0.3, 2.6);
+    this.base.zStrikeTh = clamp(this.base.vzTh * 1.8, 1.0, 3.5);
+    this.base.tipSpeedTh = clamp(this.base.strikeTh * 0.7, 1.0, 3.5);
+    this.#applySensitivity();
+    return this.snapshot();
   }
 
   /**
    * @param {{Left: object|null, Right: object|null}} hands руки после HandAnalyzer
-   *   (нужен hand.fingers из pipeline.js; stale-руки пропускаем)
    * @param {number} tMs монотонное время
-   * @returns {Array<{hand:string, finger:string, x:number, y:number, t:number, speed:number, vz:number}>}
-   *   x,y — в зеркальном (экранном) пространстве.
+   * @returns {Array<object>} события тапов с позицией и метриками
    */
   update(hands, tMs) {
     const events = [];
@@ -89,39 +145,36 @@ export class TapDetector {
         const key = `${role}:${finger}`;
         let st = this.states.get(key);
         if (!st) {
-          st = { arm: false, armT: 0, peak: 0, vzPeak: 0, lastFire: -Infinity, lastT: -Infinity, lastSpeed: 0 };
+          st = { arm: false, armT: 0, peak: 0, peakVy: 0, peakVz: 0, lastFire: -Infinity, lastT: -Infinity, lastSpeed: 0 };
           this.states.set(key, st);
         }
-
-        // Палец пропадал дольше 200 мс: скорость на возврате ничего не
-        // говорит о тапе, поэтому сбрасываем взвод и накопленный пик.
         if (tMs - st.lastT > this.opts.missingResetMs) {
           st.arm = false;
           st.peak = 0;
-          st.vzPeak = 0;
+          st.peakVy = 0;
+          st.peakVz = 0;
           st.lastSpeed = 0;
         }
         st.lastT = tMs;
 
         const speed = m.tipSpeed ?? 0;
         const speedRaw = m.speedRaw ?? speed;
-        const vz = m.vz ?? 0;
-        const vzRaw = m.vzRaw ?? vz;
+        const vy = (m.vy ?? 0) * this.vySign;
+        const vyRaw = (m.vyRaw ?? vy) * this.vySign;
+        const vz = (m.vz ?? 0) * this.zSign;
+        const vzRaw = (m.vzRaw ?? vz) * this.zSign;
 
-        // Величины — медианные (антишум), направление удара — мгновенное:
-        // медиана по z запаздывает и «пропускает» возврат пальца.
-        const calmPrev = st.lastSpeed < 1.2;
+        const calmPrev = st.lastSpeed < 1.0;
         st.lastSpeed = speedRaw;
+        // Сгиб (для аккордного режима/соседних пальцев) — только из покоя.
         const curlArm =
-          calmPrev &&
-          vz >= -0.8 &&
-          m.dExt != null &&
-          m.dExt <= -this.opts.dExtTh &&
-          speed >= this.opts.tipSpeedTh;
-        const strikeArm = speed >= this.opts.strikeTh && vzRaw >= this.opts.vzTh;
-        const zArm = vz >= this.opts.zStrikeTh;
+          calmPrev && vz >= -0.8 && m.dExt != null && m.dExt <= -this.opts.dExtTh && speed >= this.opts.tipSpeedTh;
+        // Основной признак: быстрое движение ВНИЗ (или по z к столу).
+        const downArm = speed >= this.opts.strikeTh && vy >= this.opts.vyTh;
+        const zArm = speed >= this.opts.strikeTh && vz >= this.opts.vzTh;
+        const stillArm = Math.max(vy, vz) >= this.opts.zStrikeTh;
 
-        if (curlArm || strikeArm || zArm) {
+        if (curlArm || downArm || zArm || stillArm) {
           st.arm = true;
           st.armT = tMs;
         }
@@ -130,21 +183,27 @@ export class TapDetector {
         if (!st.arm) continue;
 
         st.peak = Math.max(st.peak, speed);
-        st.vzPeak = Math.max(st.vzPeak, vz);
+        st.peakVy = Math.max(st.peakVy, vy);
+        st.peakVz = Math.max(st.peakVz, vz);
 
+        const stopped = speedRaw <= st.peak * 0.6 || speed <= st.peak * 0.5 || vyRaw < -0.3;
         if (tMs - st.armT > this.opts.armTimeoutMs) {
-          // Разгон без торможения — перенос/движение, а не удар.
           st.arm = false;
           st.peak = 0;
-          st.vzPeak = 0;
+          st.peakVy = 0;
+          st.peakVz = 0;
         } else if (
           !inRefractory &&
-          (st.peak >= this.opts.emitPeakTh || st.vzPeak >= this.opts.zStrikeTh) &&
-          (speedRaw <= st.peak * 0.45 || speed <= st.peak * 0.4)
+          (st.peak >= this.opts.emitPeakTh || st.peakVy >= this.opts.zStrikeTh || st.peakVz >= this.opts.zStrikeTh) &&
+          stopped
         ) {
+          const peak = st.peak;
+          const peakVy = st.peakVy;
+          const peakVz = st.peakVz;
           st.arm = false;
           st.peak = 0;
-          st.vzPeak = 0;
+          st.peakVy = 0;
+          st.peakVz = 0;
           st.lastFire = tMs;
           const pos = m.displayTip ?? m.rawTip ?? m.tip;
           events.push({
@@ -154,7 +213,11 @@ export class TapDetector {
             y: pos.y,
             t: tMs,
             speed,
+            vy,
             vz,
+            peak,
+            peakVy,
+            peakVz,
           });
         }
       }
@@ -164,8 +227,7 @@ export class TapDetector {
 }
 
 /**
- * Селектор с задержкой (dwell): навёл палец на клавишу и подержал —
- * сработало. Не требует тапов, работает почти всегда, но медленнее.
+ * Селектор с задержкой (dwell) — оставлен для сеточного режима.
  */
 export class DwellSelector {
   constructor({ dwellMs = 320, cooldownMs = 160 } = {}) {
@@ -188,10 +250,6 @@ export class DwellSelector {
     this.dwellMs = Math.max(80, ms);
   }
 
-  /**
-   * @param {string|null} cellId ячейка под курсором
-   * @returns {{progress:number, fired:boolean}}
-   */
   update(cellId, tMs) {
     if (!cellId) {
       this.cellId = null;

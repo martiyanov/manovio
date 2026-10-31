@@ -274,10 +274,58 @@ function drawChordCard(ctx, s, w, h, k) {
   ctx.restore();
 }
 
+function drawWizardCard(ctx, wiz, w, h, k) {
+  const cardW = Math.min(760 * k, w * 0.88);
+  const cardH = 116 * k;
+  const x = (w - cardW) / 2;
+  const y = 14 * k;
+  ctx.save();
+  roundRect(ctx, x, y, cardW, cardH, 14 * k);
+  ctx.fillStyle = COLORS.card;
+  ctx.fill();
+  ctx.lineWidth = 1.6 * k;
+  ctx.strokeStyle = COLORS.accent;
+  ctx.stroke();
+
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'top';
+  ctx.fillStyle = COLORS.accent;
+  ctx.font = `800 ${Math.max(10, 13 * k)}px ${FONT}`;
+  ctx.fillText(`${wiz.title} · шаг ${wiz.step}`, x + 18 * k, y + 12 * k);
+
+  ctx.fillStyle = COLORS.text;
+  ctx.font = `500 ${Math.max(9, 11.5 * k)}px ${FONT}`;
+  ctx.fillText(wiz.hint || '', x + 18 * k, y + 36 * k);
+
+  if (wiz.targetLabel) {
+    ctx.fillStyle = COLORS.accentSoft;
+    ctx.font = `700 ${Math.max(10, 13 * k)}px ${FONT}`;
+    ctx.fillText(wiz.targetLabel, x + 18 * k, y + 58 * k);
+  }
+
+  const { done, total } = wiz.progress || { done: 0, total: 0 };
+  if (total > 1) {
+    const barW = cardW - 36 * k;
+    const barY = y + cardH - 18 * k;
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.2)';
+    roundRect(ctx, x + 18 * k, barY, barW, 5 * k, 3 * k);
+    ctx.fill();
+    ctx.fillStyle = COLORS.accent;
+    roundRect(ctx, x + 18 * k, barY, (barW * Math.min(1, done / total)), 5 * k, 3 * k);
+    ctx.fill();
+    ctx.fillStyle = COLORS.muted;
+    ctx.font = `600 ${Math.max(8, 10 * k)}px ${MONO}`;
+    ctx.textAlign = 'right';
+    ctx.fillText(`${done}/${total}`, x + cardW - 18 * k, y + cardH - 32 * k);
+  }
+  ctx.restore();
+}
+
 function drawQwerty(ctx, s, w, h, k) {
   const q = s.qwerty;
   if (!q) return;
   const hot = q.hot || new Set();
+  const wizIds = new Set(s.wizard?.targetIds || []);
   const role = (side) => (side === 'L' ? 'Left' : 'Right');
   const fs = (px) => Math.max(9, Math.round(px));
 
@@ -288,10 +336,11 @@ function drawQwerty(ctx, s, w, h, k) {
     ctx.moveTo(pts[0][0], pts[0][1]);
     for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
     ctx.closePath();
-    const active = hot.has(c.id);
-    ctx.fillStyle = active ? 'rgba(34, 211, 238, 0.34)' : 'rgba(13, 23, 38, 0.62)';
+    const targeted = wizIds.has(c.id);
+    const active = hot.has(c.id) || targeted;
+    ctx.fillStyle = targeted ? 'rgba(34, 211, 238, 0.5)' : active ? 'rgba(34, 211, 238, 0.34)' : 'rgba(13, 23, 38, 0.62)';
     ctx.fill();
-    ctx.lineWidth = (active ? 2.2 : 1.1) * k;
+    ctx.lineWidth = (targeted ? 3.4 : active ? 2.2 : 1.1) * k;
     ctx.strokeStyle = active ? COLORS.accent : 'rgba(148, 163, 184, 0.38)';
     ctx.lineJoin = 'round';
     ctx.stroke();
@@ -309,7 +358,7 @@ function drawQwerty(ctx, s, w, h, k) {
     const cx = th.center.x * w;
     const cy = th.center.y * h;
     const r = Math.max(9, th.radius * w);
-    const active = hot.has(`${th.side}:thumb:${th.slot}`);
+    const active = hot.has(`${th.side}:thumb:${th.slot}`) || wizIds.has(`${th.side}:thumb:${th.slot}`);
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fillStyle = active ? 'rgba(34, 211, 238, 0.4)' : 'rgba(13, 23, 38, 0.62)';
@@ -365,6 +414,48 @@ function drawQwerty(ctx, s, w, h, k) {
     ctx.textBaseline = 'middle';
     ctx.fillText('SHIFT', bx + bw / 2, 29 * k);
   }
+}
+
+function drawMousePointer(ctx, s, w, h, k) {
+  const m = s.mouse;
+  if (!m?.active) return;
+  const role = m.mouseSide === 'L' ? 'Left' : 'Right';
+  const hand = s.hands?.[role];
+  if (!hand) return;
+  const cx = hand.palm.x * w;
+  const cy = hand.palm.y * h;
+  const color = '#7fff9a';
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3 * k;
+  ctx.beginPath();
+  ctx.moveTo(cx - 18 * k, cy);
+  ctx.lineTo(cx - 6 * k, cy);
+  ctx.moveTo(cx + 6 * k, cy);
+  ctx.lineTo(cx + 18 * k, cy);
+  ctx.moveTo(cx, cy - 18 * k);
+  ctx.lineTo(cx, cy - 6 * k);
+  ctx.moveTo(cx, cy + 6 * k);
+  ctx.lineTo(cx, cy + 18 * k);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(cx, cy, 13 * k, 0, Math.PI * 2);
+  ctx.stroke();
+  const ip = hand.tips?.index;
+  if (ip) {
+    ctx.fillStyle = 'rgba(127, 255, 154, 0.9)';
+    ctx.beginPath();
+    ctx.arc(ip.x * w, ip.y * h, 6 * k, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const mp = hand.tips?.middle;
+  if (mp) {
+    ctx.strokeStyle = 'rgba(255, 180, 84, 0.85)';
+    ctx.beginPath();
+    ctx.arc(mp.x * w, mp.y * h, 9 * k, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function drawPointer(ctx, s, w, h, k) {
@@ -433,5 +524,7 @@ export function drawOverlay(canvas, s) {
   }
   if (s.mode === 'grid') drawPointer(ctx, s, w, h, k);
   else if (s.mode === 'chord') drawChordCard(ctx, s, w, h, k);
+  if (s.mouse) drawMousePointer(ctx, s, w, h, k);
+  if (s.wizard) drawWizardCard(ctx, s.wizard, w, h, k);
   drawEffects(ctx, s, w, h, k);
 }

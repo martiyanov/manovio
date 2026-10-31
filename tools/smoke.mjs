@@ -182,6 +182,21 @@ try {
   if (qwerty.text === 'а') pass('тап по сектору печатает букву', JSON.stringify(qwerty.lastTokens));
   else fail('тап по сектору не напечатал', JSON.stringify(qwerty));
 
+  // Мастер калибровки: запускается и отменяется кнопкой.
+  await page.click('#btn-calibrate');
+  await page.waitForFunction(() => Boolean(window.__tabletype.state.wizard), { timeout: 5000 });
+  const wizardStart = await page.evaluate(() => ({
+    phase: window.__tabletype.state.wizard?.phase,
+    skipVisible: !document.querySelector('#btn-wizard-skip')?.hidden,
+  }));
+  await page.click('#btn-calibrate');
+  await page.waitForFunction(() => !window.__tabletype.state.wizard, { timeout: 5000 });
+  if (wizardStart.phase === 'rest' && wizardStart.skipVisible) {
+    pass('мастер калибровки запускается', `фаза ${wizardStart.phase}`);
+  } else {
+    fail('мастер калибровки не запустился', JSON.stringify(wizardStart));
+  }
+
   // Для скриншота: показываем синтетические руки поверх секторов (presence
   // держит их 220 мс, поэтому снимок успевает застать).
   await page.evaluate(async () => {
@@ -245,6 +260,14 @@ try {
   const mapJsonLen = await page.$eval('#map-json', (el) => el.value.length);
   if (mapJsonLen > 500) pass('редактор раскладки заполнен', `${mapJsonLen} символов JSON`);
   else fail('редактор раскладки пуст', String(mapJsonLen));
+
+  const mouseUI = await page.evaluate(() => ({
+    checkbox: Boolean(document.querySelector('#set-mouse')),
+    status: document.querySelector('#mouse-status')?.textContent || '',
+    sens: Boolean(document.querySelector('#set-mouse-sens')),
+  }));
+  if (mouseUI.checkbox && mouseUI.sens) pass('настройки мыши на месте', `статус: ${mouseUI.status}`);
+  else fail('настройки мыши не найдены', JSON.stringify(mouseUI));
 
   // Ошибки JS.
   const critical = consoleErrors.filter(

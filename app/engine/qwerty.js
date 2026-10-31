@@ -177,6 +177,11 @@ export class SplitKeyboard {
     this.lastCommit = { L: -Infinity, R: -Infinity };
     this.freezeUntil = 0;
     this.now = 0;
+    // Профиль калибровки (сохраняется между сессиями): центры рядов и клавиш,
+    // выученные по реальным нажатиям; порог «руки подняты».
+    this.profile = null;
+    this.restWristY = null;
+    this.raisedDeltaNorm = null;
   }
 
   get ready() {
@@ -267,6 +272,10 @@ export class SplitKeyboard {
 
   #commit(side, pose, nowMs) {
     this.pose[side] = copyPose(pose);
+    // Запоминаем «домашнюю» высоту запястья — по ней отличаем «руки на
+    // столе» от поднятых (порог уточняется мастером калибровки).
+    this.restWristY = this.restWristY || {};
+    this.restWristY[side] = this.pose[side].wrist.y;
     this.candidate[side] = null;
     this.stableSince[side] = nowMs;
     this.lastCommit[side] = nowMs;
@@ -294,47 +303,134 @@ export class SplitKeyboard {
    * @returns {{key?:string, token?:string, label?:string, row:number, side:string,
    *   finger:string, colId:string, kind:'key'|'thumb'}|null}
    */
+  /**
+   * Проекция тапа в систему пальца: a — вдоль (от кончика, 0 = кончик),
+   * b — поперёк в единицах клавиши. Нужна мастеру калибровки.
+   */
+  project(event) {
+    const side = ROLE_SIDE[event.hand];
+    if (!side || !this.pose[side]) return null;
+    const pose = this.pose[side];
+    const ex = event.x * this.aspect;
+    const ey = event.y;
+    const u = this.unit(side);
+    if (event.finger === 'thumb') {
+      const inward = this.#inward(pose);
+      const b = dot(sub({ x: ex, y: ey }, pose.tips.thumb), inward) / u;
+      return { side, finger: 'thumb', a: 0, b, size: pose.size, u };
+    }
+    const frame = this.#frame(side, event.finger);
+    const v = sub({ x: ex, y: ey }, frame.mcp);
+    return {
+      side,
+      finger: event.finger,
+      a: dot(v, frame.dir) - frame.plen,
+      b: dot(v, frame.lateral) / frame.u,
+      size: pose.size,
+      u,
+    };
+  }
+
+  /**
+   * Клавиша под точкой тапа. Работает как «ближайшая клавиша пальца»:
+   * в отличие от жёстких порогов, НЕ оставляет мёртвых зон между секторами.
+   * Точные центры берутся из профиля калибровки, если он есть.
+   */
   cellFor(event) {
     const side = ROLE_SIDE[event.hand];
     if (!side || !this.pose[side]) return null;
     if (this.misaligned[side]) return null;
+    const pose = this.pose[side];
     const ex = event.x * this.aspect;
     const ey = event.y;
     if (event.finger === 'thumb') return this.#thumbCell(side, ex, ey);
 
     const frame = this.#frame(side, event.finger);
     const v = sub({ x: ex, y: ey }, frame.mcp);
-    const along = dot(v, frame.dir);
-    const lateral = dot(v, frame.lateral) / frame.u;
-    const da = along - frame.plen;
-    if (Math.abs(da) > 1.7 * frame.u) return null;
-
-    const row = da > 0.5 * frame.u ? 0 : da < -0.5 * frame.u ? 2 : 1;
+    const a = dot(v, frame.dir) - frame.plen;
+    const b = dot(v, frame.lateral) / frame.u;
     const cols = QWERTY_LAYOUT[side].filter((c) => c.finger === event.finger);
-    const base = cols.find((c) => c.extra === 0) || null;
-    const innerExtra = cols.find((c) => c.extra === 1) || null;
-    const outerExtra = cols.find((c) => c.extra === -1) || null;
-    let col = null;
-    if (lateral > 0.4 && lateral < 1.55) col = innerExtra;
-    else if (lateral < -0.4 && lateral > -1.55) col = outerExtra;
-    else if (lateral >= -0.4 && lateral <= 0.4) col = base;
-    if (!col) return null;
+    if (!cols.length) return null;
 
-    return {
-      key: col.keys[row],
-      row,
-      side,
-      finger: event.finger,
-      colId: `${side}:${event.finger}:${col.extra ? 1 : 0}`,
-      kind: 'key',
-    };
+    const rows = this.#rowCentersNorm(side, event.finger).map((n) => n * pose.size);
+    let best = null;
+    let bestD = Infinity;
+    for (const col of cols) {
+      for (let row = 0; row < 3; row++) {
+        const colId = `${side}:${event.finger}:${col.extra}`;
+        const id = `${colId}:${row}`;
+        const learned = this.#keyCenterNorm(id);
+        const ca = learned ? learned.aNorm * pose.size : rows[row];
+        const cb = learned ? learned.b : col.extra * 0.8;
+        // b — в единицах клавиши, a — в размерах кисти; для расстояния
+        // приводим a к единицам: a/(u) = a/(0.715*size).
+        const d = Math.hypot((a - ca) / (0.715 * pose.size), b - cb);
+        if (d < bestD) {
+          bestD = d;
+          best = {
+            key: col.keys[row],
+            row,
+            side,
+            finger: event.finger,
+            colId,
+            kind: 'key',
+            metric: d,
+          };
+        }
+      }
+    }
+    return best;
+  }
+
+  /** Нормированные (на размер кисти) центры рядов пальца: дальний/домашний/ближний. */
+  #rowCentersNorm(side, finger) {
+    const key = `${side}:${finger}`;
+    const learned = this.profile?.rows?.find((r) => `${r.side}:${r.finger}` === key);
+    if (learned?.centersNorm?.length === 3) return learned.centersNorm;
+    return [0.715, 0, -0.715];
+  }
+
+  #keyCenterNorm(id) {
+    return this.profile?.keys?.[id] || null;
+  }
+
+  /** Применить профиль калибровки (сохранён между сессиями). */
+  setCalibration(profile) {
+    this.profile = profile && typeof profile === 'object' ? profile : null;
+    if (profile?.raisedDeltaNorm != null) {
+      this.raisedDeltaNorm = profile.raisedDeltaNorm;
+    }
+    return Boolean(this.profile);
+  }
+
+  getCalibration() {
+    return this.profile;
+  }
+
+  /**
+   * Руки подняты над столом (как в фазе калибровки): тапы не считаем —
+   * иначе подъём кисти читается как удар. Порог можно уточнить профилем.
+   */
+  isSideRaised(side, hand) {
+    if (!hand || hand.stale || !this.pose?.[side] || this.restWristY == null) return false;
+    const y = hand.displayLandmarks[0].y;
+    const thr = Math.max(0.22, Math.abs(this.raisedDeltaNorm || 0.35) * 0.55);
+    return y < this.restWristY[side] - thr * this.pose[side].size;
+  }
+
+  isRaised(hands) {
+    if (!this.pose) return false;
+    for (const side of SIDES) {
+      if (this.isSideRaised(side, hands?.[SIDE_ROLE[side]])) return true;
+    }
+    return false;
   }
 
   #thumbCell(side, x, y) {
     const pose = this.pose[side];
     const inward = this.#inward(pose);
     const b = dot(sub({ x, y }, pose.tips.thumb), inward) / this.unit(side);
-    const slot = b < -0.4 ? -1 : b > 0.4 ? 1 : 0;
+    const slot = Math.max(-1, Math.min(1, Math.round(b / 0.8)));
     const entry = THUMB_LAYOUT[side].find((k) => k.slot === slot) || THUMB_LAYOUT[side][1];
     return {
       token: entry.token,
@@ -349,8 +445,9 @@ export class SplitKeyboard {
   }
 
   /**
-   * Геометрия для отрисовки: веерные сектора (4-угольники, расширяющиеся
-   * от запястья) и три зоны под большим пальцем.
+   * Геометрия для отрисовки: широкие смежные сектора. Соседние ряды и
+   * колонки делят общую границу, поэтому между клавишами нет «мёртвых»
+   * промежутков; центры берутся из калибровки, если она есть.
    */
   sectors() {
     const out = { columns: [], thumbs: [] };
@@ -359,33 +456,57 @@ export class SplitKeyboard {
       if (!this.pose[side]) continue;
       const pose = this.pose[side];
       const u = this.unit(side);
+      const size = pose.size;
       const inward = this.#inward(pose);
-      for (const col of QWERTY_LAYOUT[side]) {
-        const frame = this.#frame(side, col.finger);
-        const b = col.extra * 0.8;
-        const colSign = col.extra;
-        const origin = add(frame.mcp, mul(frame.lateral, b * u));
-        const halfWidth = (l) => {
-          const t = clamp(l / (frame.plen + 1.5 * u), 0, 1.2);
-          return 0.17 * u * (0.78 + 0.5 * t);
-        };
-        const point = (l, s) =>
-          add(add(origin, mul(frame.dir, l)), mul(frame.lateral, s * halfWidth(l)));
-        for (let row = 0; row < 3; row++) {
-          const center = frame.plen + (1 - row) * u;
-          const l0 = center - 0.5 * u;
-          const l1 = center + 0.5 * u;
-          out.columns.push({
-            side,
-            finger: col.finger,
-            extra: colSign,
-            row,
-            key: col.keys[row],
-            id: `${side}:${col.finger}:${colSign}:${row}`,
-            angle: Math.atan2(frame.dir.y, frame.dir.x),
-            points: [point(l0, -1), point(l0, 1), point(l1, 1), point(l1, -1)].map(toDisplay),
-            center: toDisplay(point(center, 0)),
-          });
+      for (const finger of ['index', 'middle', 'ring', 'pinky']) {
+        const cols = QWERTY_LAYOUT[side].filter((c) => c.finger === finger);
+        if (!cols.length) continue;
+        const frame = this.#frame(side, finger);
+        const rowsNorm = this.#rowCentersNorm(side, finger);
+        const rows = rowsNorm.map((n) => n * size);
+        // Границы рядов — посередине между центрами, крайние продлеваются.
+        const aEdges = [
+          rows[0] + (rows[0] - rows[1]) / 2,
+          (rows[0] + rows[1]) / 2,
+          (rows[1] + rows[2]) / 2,
+          rows[2] - (rows[1] - rows[2]) / 2,
+        ];
+        const hasInner = cols.some((c) => c.extra === 1);
+        const hasOuter = cols.some((c) => c.extra === -1);
+        const innerEdge = hasInner ? 1.2 : 0.62;
+        const outerEdge = hasOuter ? -1.2 : -0.62;
+        for (const col of cols) {
+          let b0;
+          let b1;
+          if (col.extra === 1) {
+            b0 = 0.4;
+            b1 = 1.2;
+          } else if (col.extra === -1) {
+            b0 = -1.2;
+            b1 = -0.4;
+          } else {
+            b0 = hasOuter ? -0.4 : outerEdge;
+            b1 = hasInner ? 0.4 : innerEdge;
+          }
+          for (let row = 0; row < 3; row++) {
+            const a0 = aEdges[row];
+            const a1 = aEdges[row + 1];
+            const point = (aVal, bVal) =>
+              add(add(frame.mcp, mul(frame.dir, frame.plen + aVal)), mul(frame.lateral, bVal * u));
+            const pts = [point(a0, b0), point(a0, b1), point(a1, b1), point(a1, b0)].map(toDisplay);
+            const center = toDisplay(point((a0 + a1) / 2, (b0 + b1) / 2));
+            out.columns.push({
+              side,
+              finger,
+              extra: col.extra,
+              row,
+              key: col.keys[row],
+              id: `${side}:${finger}:${col.extra}:${row}`,
+              angle: Math.atan2(frame.dir.y, frame.dir.x),
+              points: pts,
+              center,
+            });
+          }
         }
       }
       for (const t of THUMB_LAYOUT[side]) {
@@ -396,7 +517,7 @@ export class SplitKeyboard {
           token: t.token,
           label: t.label,
           center: toDisplay(center),
-          radius: (0.3 * u) / this.aspect,
+          radius: (0.34 * u) / this.aspect,
         });
       }
     }

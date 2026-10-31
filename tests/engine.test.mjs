@@ -270,7 +270,7 @@ function driftFrames(frames, dyPerFrame) {
 }
 
 // Фейковые руки для проверки автомата без геометрии: двигается один палец.
-function fakeHands({ finger = 'index', speed = 0, vz = 0, dExt = 0 } = {}) {
+function fakeHands({ finger = 'index', speed = 0, vz = 0, vy = 0, dExt = 0 } = {}) {
   const fingers = {};
   for (const f of ['thumb', 'index', 'middle', 'ring', 'pinky']) {
     const moving = f === finger;
@@ -279,6 +279,8 @@ function fakeHands({ finger = 'index', speed = 0, vz = 0, dExt = 0 } = {}) {
       dExt: moving ? dExt : 0,
       tipSpeed: moving ? speed : 0,
       speedRaw: moving ? speed : 0,
+      vy: moving ? vy : 0,
+      vyRaw: moving ? vy : 0,
       vz: moving ? vz : 0,
       vzRaw: moving ? vz : 0,
       displayTip: { x: 0.4, y: 0.5 },
@@ -328,9 +330,9 @@ test('tap v2 (регрессия): удар на фоне переноса ки�
   assert.equal(events[0].finger, 'middle', 'соседние пальцы не срабатывают');
 });
 
-test('tap v2: рефрактерный период и таймаут взвода', () => {
+test('tap v2: рефрактерный период и отсутствие ложных на движении', () => {
   const tap = new TapDetector({ refractoryMs: 180, armTimeoutMs: 250 });
-  const fire = (t, speed, vz) => tap.update(fakeHands({ speed, vz }), t).length;
+  const fire = (t, speed, vz, vy = 1.5) => tap.update(fakeHands({ speed, vz, vy }), t).length;
   assert.equal(fire(0, 8, 3), 0, 'разгон взводит палец');
   assert.equal(fire(33, 0.5, 0.1), 1, 'торможение -> событие');
   assert.equal(fire(100, 8, 3), 0, 'взвод повторно');
@@ -339,10 +341,31 @@ test('tap v2: рефрактерный период и таймаут взвод
   assert.equal(fire(233, 0.5, 0.1), 1, 'после рефрактерного снова можно');
 
   const moving = new TapDetector({ armTimeoutMs: 250 });
-  const move = (t, speed, vz) => moving.update(fakeHands({ speed, vz }), t).length;
+  const move = (t, speed, vz) => moving.update(fakeHands({ speed, vz, vy: 2 }), t).length;
   assert.equal(move(0, 8, 3), 0);
-  assert.equal(move(150, 3.8, 1.5), 0);
-  assert.equal(move(260, 3.8, 1.5), 0, 'долгий разгон без торможения — не тап (таймаут взвода)');
+  assert.equal(move(150, 8, 3), 0);
+  assert.equal(move(260, 8, 3), 0, 'непрерывное движение без торможения — не тап');
+});
+
+test('tap v3: автоподстройка порогов по собранным тапам', () => {
+  const tap = new TapDetector();
+  const before = tap.opts.strikeTh;
+  const samples = Array.from({ length: 10 }, (_, i) => ({
+    peak: 2.5 + i * 0.15,
+    peakVy: 1.0 + i * 0.08,
+    peakVz: 0.7 + i * 0.05,
+    vy: 1.1,
+    vz: 0.6,
+  }));
+  const tuned = tap.tuneFromSamples(samples);
+  assert.ok(tuned, 'профиль подстройки получен');
+  assert.ok(tap.opts.strikeTh < before, 'порог удара стал ниже (ловит слабые тапы)');
+  assert.ok(tuned.strikeTh > 0.5);
+  assert.equal(tap.zSign, 1);
+  const snap = tap.snapshot();
+  const other = new TapDetector();
+  other.applyTuning(snap);
+  assert.equal(other.opts.strikeTh, tap.opts.strikeTh);
 });
 
 test('tap v2: возврат руки после пропажи не даёт ложного тапа', () => {
