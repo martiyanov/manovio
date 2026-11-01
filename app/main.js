@@ -537,6 +537,25 @@ function personalKb() {
   return { cellFor: (ev) => personalCellFor(layout, map, ev) };
 }
 
+function sheetTemplateFromHands() {
+  const kb = state.qwerty;
+  const map = state.settings.sheetMap;
+  if (!kb || !kb.ready || !map) return null;
+  const inv = invertHomography(map);
+  if (!inv) return null;
+  const out = {};
+  const sectors = kb.sectors();
+  for (const c of sectors.columns) {
+    const mm = applyHomography(inv, c.center);
+    out[c.id] = { x: mm.x, y: mm.y };
+  }
+  for (const t of sectors.thumbs) {
+    const mm = applyHomography(inv, t.center);
+    out[`${t.side}:thumb:${t.slot}`] = { x: mm.x, y: mm.y };
+  }
+  return out;
+}
+
 function sheetPointOf(tap) {
   const map = state.settings.sheetMap;
   if (!map) return null;
@@ -701,7 +720,20 @@ function sheetView() {
     ...p,
     display: applyHomography(map, { x: p.x, y: p.y }),
   }));
-  return { grid: true, lines, points, hot, metrics };
+  const preview = (state.wizard?.capturePreview || []).map((p) => ({
+    ...p,
+    display: applyHomography(map, { x: p.x, y: p.y }),
+  }));
+  let template = [];
+  if (state.wizard?.template?.length) {
+    const layout = { keys: Object.fromEntries(state.wizard.template.map((t) => [t.id, t])) };
+    template = personalCells(layout).map((cell) => ({
+      ...cell,
+      corners: cell.points.map((p) => applyHomography(map, p)),
+      center: applyHomography(map, { x: cell.x, y: cell.y }),
+    }));
+  }
+  return { grid: true, lines, points, preview, template, hot, metrics };
 }
 
 function saveCalibrationReport(report) {
@@ -989,6 +1021,10 @@ function onCalibrate() {
           skipHome: true,
           capture: true,
           sheetMode: true,
+          settleMs: 1200,
+          templateOf: () => sheetTemplateFromHands(),
+          captureRepsHome: 2,
+          captureReps: 1,
           positionOf: (tap) => sheetPointOf(tap),
         }
       : {},
@@ -996,7 +1032,7 @@ function onCalibrate() {
   state.wizard.start(state.now || performance.now());
   state.wizardView = state.wizard.view(state.now || performance.now());
   state.wizardMessage = sheetMode
-    ? 'покажите раскладку: положите руки на сетку и тапайте названные клавиши'
+    ? 'положите руки на сетку и не двигайте — строим примерную карту'
     : 'положите руки свободно на стол';
   state.tap.reset();
   state.qwertyResolver.reset();
@@ -1004,7 +1040,7 @@ function onCalibrate() {
   updateCalibrateButton();
   panels.hideBanner();
   panels.setLast([], sheetMode
-    ? 'покажите раскладку на сетке: приложение назовёт клавиши, тапайте по своим местам'
+    ? 'положите руки на сетку и не двигайте: сначала примерная карта, затем уточнение нажатиями'
     : 'мастер калибровки: положите обе руки свободно на стол');
 }
 

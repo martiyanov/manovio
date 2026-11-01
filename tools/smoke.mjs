@@ -218,9 +218,11 @@ try {
     fail('мастер калибровки не запустился', JSON.stringify(wizardStart));
   }
 
-  // Печатный лист: привязка по гомографии и обучение личной раскладки.
+  // Печатный лист: привязка, ожидание неподвижных рук, примерная карта и обучение.
   const sheetState = await page.evaluate(async () => {
-    const { SHEET, homographyFromQuad } = await import('/app/engine/sheet.js');
+    const { SHEET, homographyFromQuad, applyHomography } = await import('/app/engine/sheet.js');
+    const { synthResult } = await import('/app/engine/synth.js');
+    const { HandAnalyzer } = await import('/app/engine/pipeline.js');
     const src = SHEET.markers.map((m) => ({ x: m.x, y: m.y }));
     const quad = [
       { x: 0.2, y: 0.25 },
@@ -232,37 +234,61 @@ try {
     const applied = window.__tabletype.applySheet(map, 'smoke');
     document.querySelector('#btn-calibrate').click();
     const wizard = window.__tabletype.state.wizard;
-    const started = {
-      phase: wizard?.phase,
-      targets: wizard?.targets.length,
-      capture: Boolean(wizard?.captureMode),
+    const started = { phase: wizard?.phase, capture: Boolean(wizard?.captureMode) };
+    const result = synthResult(
+      {
+        Left: { extension: { thumb: 1, index: 1, middle: 1, ring: 1, pinky: 1 }, wrist: [0.63, 0.92], handScale: 0.24, mirror: false, rotation: 0.02 },
+        Right: { extension: { thumb: 1, index: 1, middle: 1, ring: 1, pinky: 1 }, wrist: [0.37, 0.92], handScale: 0.24, mirror: true, rotation: -0.02 },
+      },
+      { aspect: 16 / 9 },
+    );
+    const hands = new HandAnalyzer().analyze(result, 0, { aspect: 16 / 9 }).hands;
+    let now = performance.now();
+    for (let i = 0; i < 40 && wizard.phase === 'settle'; i++) {
+      now += 50;
+      wizard.update(hands, [], now);
+    }
+    const settled = {
+      phase: wizard.phase,
+      targets: wizard.targets.length,
+      template: wizard.template.length,
+      reps: wizard.target?.reps,
     };
-    const target = wizard?.target;
-    const now = performance.now();
-    const tap = { x: 0.5, y: 0.5, hand: 'Left', finger: target?.finger || 'index', t: now, speed: 4 };
-    const res = wizard?.update({}, [tap], now);
+    const target = wizard.target;
+    const d1 = applyHomography(map, { x: 100, y: 110 });
+    const d2 = applyHomography(map, { x: 102, y: 111 });
+    wizard.update({}, [{ x: d1.x, y: d1.y, hand: 'Left', finger: target.finger, t: now + 50 }], now + 50);
+    const afterFirst = wizard.idx;
+    wizard.update({}, [{ x: d2.x, y: d2.y, hand: 'Left', finger: target.finger, t: now + 100 }], now + 100);
     return {
       applied,
       started,
-      captured: res?.message || '',
-      learned: Object.keys(wizard?.learned || {}).length,
-      idx: wizard?.idx,
+      settled,
+      afterFirst,
+      idx: wizard.idx,
+      learned: Object.keys(wizard.learned).length,
+      spread: wizard.learned[target.ids[0]]?.spreadMm,
     };
   });
   await page.evaluate(() => {
-    document.querySelector('#btn-calibrate')?.click(); // отмена мастера
+    document.querySelector('#btn-calibrate')?.click();
     document.querySelector('#btn-sheet-reset').click();
     document.querySelector('#btn-layout-reset')?.click();
   });
-  if (sheetState.started.phase === 'verify' && sheetState.started.targets === 42 && sheetState.started.capture) {
-    pass('лист: обучение раскладки запускается', `${sheetState.started.targets} целей`);
+  if (sheetState.started.phase === 'settle' && sheetState.started.capture) {
+    pass('лист: сначала ждём неподвижные руки', sheetState.started.phase);
   } else {
-    fail('лист: обучение раскладки не запустилось', JSON.stringify(sheetState));
+    fail('лист: нет гейта покоя', JSON.stringify(sheetState));
   }
-  if (sheetState.applied && sheetState.learned === 1 && sheetState.idx === 1) {
-    pass('лист: точка клавиши записалась', sheetState.captured);
+  if (sheetState.settled.phase === 'verify' && sheetState.settled.template === 42 && sheetState.settled.reps === 2) {
+    pass('лист: примерная карта и повторы', `${sheetState.settled.template} клавиш, ${sheetState.settled.reps} нажатия`);
   } else {
-    fail('лист: точка клавиши не записалась', JSON.stringify(sheetState));
+    fail('лист: примерная карта не построилась', JSON.stringify(sheetState));
+  }
+  if (sheetState.afterFirst === 0 && sheetState.idx === 1 && sheetState.learned === 1) {
+    pass('лист: клавиша записана после двух нажатий', `разброс ${sheetState.spread} мм`);
+  } else {
+    fail('лист: повторные нажатия не сработали', JSON.stringify(sheetState));
   }
 
   // Для скриншота: показываем синтетические руки поверх секторов (presence

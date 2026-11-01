@@ -51,6 +51,34 @@ function drawSheet(ctx, s, w, h, k) {
       ctx.lineTo(b.x * w, b.y * h);
       ctx.stroke();
     }
+    // Примерная карта, построенная по положению пальцев (пока не уточнена).
+    for (const cell of sheet.template || []) {
+      if (!cell.corners?.length) continue;
+      ctx.beginPath();
+      const pts = cell.corners.map((p) => [p.x * w, p.y * h]);
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.closePath();
+      ctx.setLineDash([3 * k, 4 * k]);
+      ctx.lineWidth = 1 * k;
+      ctx.strokeStyle = 'rgba(34, 211, 238, 0.28)';
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
+      ctx.font = `600 ${Math.max(7, 8 * k)}px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      drawTextUpright(ctx, cell.label || cell.key || '', cell.center.x * w, cell.center.y * h);
+    }
+    // Уже подтверждённые точки и текущие повторы.
+    for (const p of sheet.preview || []) {
+      const x = p.display.x * w;
+      const y = p.display.y * h;
+      ctx.beginPath();
+      ctx.arc(x, y, 4 * k, 0, Math.PI * 2);
+      ctx.fillStyle = '#fbbf24';
+      ctx.fill();
+    }
     for (const p of sheet.points || []) {
       const x = p.display.x * w;
       const y = p.display.y * h;

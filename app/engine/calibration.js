@@ -68,6 +68,10 @@ export class CalibrationWizard {
     this.skipHome = Boolean(opts.skipHome);
     this.sheetMode = Boolean(opts.sheetMode);
     this.captureMode = Boolean(opts.capture);
+    this.settleMs = opts.settleMs ?? 0;
+    this.templateOf = typeof opts.templateOf === 'function' ? opts.templateOf : null;
+    this.captureReps = Math.max(1, opts.captureReps ?? 1);
+    this.captureRepsHome = Math.max(1, opts.captureRepsHome ?? 2);
     this.reset();
   }
 
@@ -83,6 +87,8 @@ export class CalibrationWizard {
     this.samples = [];
     this.diagnostics = [];
     this.learned = {};
+    this.captureSamples = [];
+    this.template = [];
     this.ok = 0;
     this.skipped = 0;
     this.failed = 0;
@@ -90,7 +96,7 @@ export class CalibrationWizard {
   }
 
   get active() {
-    return this.phase === 'rest' || this.phase === 'verify';
+    return this.phase === 'settle' || this.phase === 'rest' || this.phase === 'verify';
   }
 
   start(nowMs = 0) {
@@ -99,9 +105,18 @@ export class CalibrationWizard {
     this.lastNow = nowMs;
     this.targetT0 = nowMs;
     if (this.skipHome) {
-      this.phase = 'verify';
-      this.targets = this.#buildTargets();
-      this.idx = 0;
+      if (this.captureMode) {
+        if (this.settleMs > 0) {
+          this.phase = 'settle';
+          this.targets = [];
+        } else {
+          this.phase = 'verify';
+          this.targets = this.#buildTargets();
+        }
+      } else {
+        this.phase = 'verify';
+        this.targets = this.#buildTargets();
+      }
     } else {
       this.phase = 'rest';
     }
@@ -114,6 +129,10 @@ export class CalibrationWizard {
   get progress() {
     if (this.phase !== 'verify') return { done: 0, total: 0 };
     return { done: this.idx, total: this.targets.length };
+  }
+
+  get capturePreview() {
+    return this.captureSamples.map((p) => ({ ...p, label: this.target?.label || '' }));
   }
 
   get target() {
@@ -141,6 +160,19 @@ export class CalibrationWizard {
   view(nowMs = this.lastNow) {
     if (!this.active) return null;
     const target = this.target;
+    if (this.phase === 'settle') {
+      return {
+        phase: 'settle',
+        step: '1/2',
+        title: 'Калибровка: руки на сетке',
+        hint: 'Положите руки свободно на сетку и не двигайте ~1,5 с. Сначала построим примерную карту клавиш по пальцам, потом попросим нажать их по несколько раз.',
+        targetLabel: 'ждём неподвижные руки',
+        targetIds: [],
+        progress: { done: 0, total: 0 },
+        canSkip: false,
+        nowMs,
+      };
+    }
     if (this.phase === 'rest') {
       return {
         phase: 'rest',
@@ -159,12 +191,14 @@ export class CalibrationWizard {
     const rowRu = target?.kind === 'key' ? `, ${ROW_RU[target.row]}` : '';
     const retry = this.attempts > 0 ? ` · повтор ${this.attempts}/${this.maxAttempts}` : '';
     if (this.captureMode) {
+      const need = target ? Math.max(0, target.reps - this.captureSamples.length) : 0;
+      const more = need > 0 ? ` · нажмите ещё ${need} ${need === 1 ? 'раз' : 'раза'}` : '';
       return {
         phase: 'verify',
-        step: '1/1',
-        title: 'Калибровка: покажите клавиши',
+        step: '2/2',
+        title: 'Калибровка: уточните клавиши',
         hint: target
-          ? `Положите руки на сетку как удобно. Покажите, где у вас «${target.label}» (${sideRu} рука, ${fingerRu}) — тапните пальцем в это место, приложение запомнит точку.${retry}`
+          ? `Примерная карта нарисована. Покажите «${target.label}» (${sideRu} рука, ${fingerRu}) — тапните в удобное место.${more}${retry}`
           : 'Раскладка записана.',
         targetLabel: target ? `покажите «${target.label}»` : '',
         targetIds: target?.ids || [],
@@ -200,6 +234,26 @@ export class CalibrationWizard {
     if (!this.active) return out;
     const dt = this.lastNow ? Math.min(120, Math.max(0, nowMs - this.lastNow)) : 0;
     this.lastNow = nowMs;
+
+    if (this.phase === 'settle') {
+      const both = Boolean(hands?.Left && hands?.Right);
+      const calm = both && handCalm(hands.Left) && handCalm(hands.Right);
+      this.hold = both && calm ? this.hold + dt : 0;
+      out.message = both
+        ? `фиксирую положение рук… ${Math.round((this.hold / this.settleMs) * 100)}%`
+        : 'положите обе руки на сетку';
+      if (this.hold >= this.settleMs) {
+        this.kb.calibrate(hands, nowMs);
+        this.targets = this.#buildTargets();
+        this.idx = 0;
+        this.captureSamples = [];
+        this.template = this.#buildTemplate(hands);
+        this.phase = 'verify';
+        this.targetT0 = nowMs;
+        out.message = 'примерная карта построена — нажимайте названные клавиши, основные по 2 раза';
+      }
+      return out;
+    }
 
     if (this.phase === 'rest') {
       const both = Boolean(hands?.Left && hands?.Right);
@@ -326,8 +380,8 @@ export class CalibrationWizard {
       tap: {
         x: tap.x,
         y: tap.y,
-        hand: tap.hand,
-        finger: tap.finger,
+        hand: tap.hand || null,
+        finger: tap.finger || null,
         speed: tap.speed ?? 0,
         peak: tap.peak ?? 0,
         vy: tap.vy ?? 0,
@@ -353,54 +407,115 @@ export class CalibrationWizard {
     if (pos && tap.finger && target.finger && tap.finger !== target.finger) {
       base.fingerMismatch = true;
     }
-    if (!problem) {
-      this.learned[target.ids[0]] = {
-        x: Math.round(pos.x * 10) / 10,
-        y: Math.round(pos.y * 10) / 10,
-        key: target.token || target.key,
-        token: target.token || null,
-        label: target.label,
-        kind: target.kind,
-        side: target.side,
-        finger: target.finger,
-        extra: target.extra ?? null,
-        row: target.row ?? null,
-        slot: target.slot ?? null,
-        capturedFinger: tap.finger || null,
-        capturedHand: tap.hand || null,
-      };
-      base.status = 'ok';
-      base.attempt = 1;
-      this.attempts = 0;
-      this.ok += 1;
+
+    if (problem) {
+      this.attempts += 1;
+      const giveUp = this.attempts >= this.maxAttempts;
+      base.status = giveUp ? 'failed' : 'wrong';
+      base.reason = problem;
       this.diagnostics.push(base);
+      if (!giveUp) {
+        return {
+          advanced: false,
+          message: `${problem} — повторите «${target.label}» (${this.attempts}/${this.maxAttempts})`,
+        };
+      }
+      this.failed += 1;
+      this.attempts = 0;
       this.idx += 1;
+      this.captureSamples = [];
       this.targetT0 = nowMs;
       return {
         advanced: true,
-        message: `«${target.label}» → (${pos.x.toFixed(0)}, ${pos.y.toFixed(0)}) мм${base.fingerMismatch ? ' (другим пальцем)' : ''}; ${this.idx}/${this.targets.length}`,
+        message: `«${target.label}» не записана (${problem}) — пропускаю`,
       };
     }
 
-    this.attempts += 1;
-    const giveUp = this.attempts >= this.maxAttempts;
-    base.status = giveUp ? 'failed' : 'wrong';
-    base.reason = problem;
-    this.diagnostics.push(base);
-    if (!giveUp) {
+    // Валидный тап: копим повторы и берём среднее — так обе стороны уверены,
+    // что клавиша действительно удобна, а не случайная точка.
+    this.captureSamples.push({ x: pos.x, y: pos.y, finger: tap.finger || null, hand: tap.hand || null });
+    const reps = Math.max(1, target.reps || 1);
+    if (this.captureSamples.length < reps) {
       return {
         advanced: false,
-        message: `${problem} — повторите «${target.label}» (${this.attempts}/${this.maxAttempts})`,
+        message: `«${target.label}»: ${this.captureSamples.length}/${reps} — нажмите ещё раз`,
       };
     }
-    this.failed += 1;
+    const meanX = this.captureSamples.reduce((sum, p) => sum + p.x, 0) / this.captureSamples.length;
+    const meanY = this.captureSamples.reduce((sum, p) => sum + p.y, 0) / this.captureSamples.length;
+    const spread = Math.max(...this.captureSamples.map((p) => Math.hypot(p.x - meanX, p.y - meanY)));
+    if (spread > 12 && this.captureSamples.length < reps + 1) {
+      return {
+        advanced: false,
+        message: `точки разошлись на ${spread.toFixed(0)} мм — нажмите «${target.label}» ещё раз`,
+      };
+    }
+
+    this.learned[target.ids[0]] = {
+      x: Math.round(meanX * 10) / 10,
+      y: Math.round(meanY * 10) / 10,
+      key: target.token || target.key,
+      token: target.token || null,
+      label: target.label,
+      kind: target.kind,
+      side: target.side,
+      finger: target.finger,
+      extra: target.extra ?? null,
+      row: target.row ?? null,
+      slot: target.slot ?? null,
+      capturedFinger: tap.finger || null,
+      capturedHand: tap.hand || null,
+      reps: this.captureSamples.length,
+      spreadMm: Math.round(spread * 10) / 10,
+    };
+    base.status = 'ok';
+    base.attempt = 1;
+    base.got = `(${meanX.toFixed(0)}, ${meanY.toFixed(0)}) мм`;
+    base.projected = { xMm: meanX, yMm: meanY };
+    base.reps = this.captureSamples.length;
+    base.spreadMm = Math.round(spread * 10) / 10;
     this.attempts = 0;
+    this.ok += 1;
+    this.diagnostics.push(base);
     this.idx += 1;
+    this.captureSamples = [];
     this.targetT0 = nowMs;
     return {
       advanced: true,
-      message: `«${target.label}» не записана (${problem}) — пропускаю`,
+      message: `«${target.label}» → (${meanX.toFixed(0)}, ${meanY.toFixed(0)}) мм${base.fingerMismatch ? ' (другим пальцем)' : ''}; ${this.idx}/${this.targets.length}`,
     };
+  }
+
+  #buildTemplate(hands) {
+    if (!this.templateOf) return [];
+    let map = null;
+    try {
+      map = this.templateOf(hands);
+    } catch (err) {
+      map = null;
+    }
+    if (!map) return [];
+    return this.targets
+      .map((t) => {
+        const p = map[t.ids[0]];
+        if (!p) return null;
+        return {
+          id: t.ids[0],
+          x: p.x,
+          y: p.y,
+          key: t.token || t.key,
+          token: t.token || null,
+          label: t.label,
+          kind: t.kind,
+          side: t.side,
+          finger: t.finger,
+          extra: t.extra ?? null,
+          row: t.row ?? null,
+          slot: t.slot ?? null,
+          approximate: true,
+        };
+      })
+      .filter(Boolean);
   }
 
   /** Пропустить текущую клавишу (в диагностику попадёт как skipped). */
@@ -422,6 +537,7 @@ export class CalibrationWizard {
     this.skipped += 1;
     this.idx += 1;
     this.attempts = 0;
+    this.captureSamples = [];
     this.targetT0 = nowMs;
     return true;
   }
@@ -447,6 +563,7 @@ export class CalibrationWizard {
           key: col.keys[row],
           token: null,
           label: col.keys[row],
+          reps: this.captureMode && row === 1 ? this.captureRepsHome : this.captureReps,
         });
       };
       // сначала домашний ряд под пальцами — «фыва/олдж»
@@ -464,6 +581,7 @@ export class CalibrationWizard {
           key: t.token,
           token: t.token,
           label: THUMB_NAME[t.token] || t.label,
+          reps: this.captureMode ? this.captureRepsHome : 1,
         });
       }
       // остальные ряды
@@ -498,11 +616,17 @@ export class CalibrationWizard {
     if (this.captureMode) {
       const tuning = this.detector?.tuneFromSamples(this.samples) || null;
       const summary = this.summary;
+      // Пропущенные/неудачные клавиши добиваем примерной картой, чтобы
+      // раскладка не оставалась «дырявой»; подтверждённые точки важнее.
+      const approx = {};
+      for (const t of this.template || []) {
+        approx[t.id] = { ...t, approximate: true };
+      }
       return {
         version: 1,
         personal: true,
         sheetMode: true,
-        keys: { ...this.learned },
+        keys: { ...approx, ...this.learned },
         tuning,
         taps: this.samples.length,
         verified: summary.ok,

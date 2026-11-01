@@ -198,6 +198,8 @@ test('калибровка по сетке: клавиши записывают�
     skipHome: true,
     capture: true,
     sheetMode: true,
+    captureRepsHome: 1,
+    captureReps: 1,
     positionOf: (event) => ({ x: event.mmX, y: event.mmY }),
   });
   wiz.start(0);
@@ -234,5 +236,48 @@ test('калибровка по сетке: клавиши записывают�
   assert.equal(wiz.idx, 1, 'близкая точка отклонена');
   assert.equal(wiz.diagnostics.at(-1).status, 'wrong');
   assert.match(dup.message || '', /слишком близко/);
+  wiz.cancel();
+});
+
+test('калибровка по сетке: ждём неподвижные руки, строим примерную карту и повторяем нажатия', () => {
+  const kb = new SplitKeyboard();
+  const tap = new TapDetector();
+  const hands = makeHands();
+  const wiz = new CalibrationWizard(kb, tap, {
+    skipHome: true,
+    capture: true,
+    sheetMode: true,
+    settleMs: 200,
+    captureRepsHome: 2,
+    captureReps: 1,
+    positionOf: (event) => ({ x: event.mmX, y: event.mmY }),
+    templateOf: () => {
+      const out = {};
+      for (const c of kb.sectors().columns) out[c.id] = { x: c.center.x, y: c.center.y };
+      for (const t of kb.sectors().thumbs) out[`${t.side}:thumb:${t.slot}`] = { x: t.center.x, y: t.center.y };
+      return out;
+    },
+  });
+  wiz.start(0);
+  assert.equal(wiz.phase, 'settle', 'сначала ждём неподвижные руки');
+  let now = 0;
+  for (let i = 0; i < 10 && wiz.phase === 'settle'; i++) {
+    now += 50;
+    wiz.update(hands, [], now);
+  }
+  assert.equal(wiz.phase, 'verify', 'после покоя начинаем показывать клавиши');
+  assert.equal(wiz.template.length, 42, 'примерная карта построена');
+  const target = wiz.target;
+  assert.equal(target.reps, 2, 'домашняя клавиша — 2 нажатия');
+  now += 50;
+  let res = wiz.update({}, [{ x: 0.5, y: 0.5, hand: 'Left', finger: target.finger, t: now, mmX: 100, mmY: 100 }], now);
+  assert.equal(wiz.idx, 0, 'после первого нажатия ждём второе');
+  assert.match(res.message || '', /нажмите ещё/);
+  now += 50;
+  res = wiz.update({}, [{ x: 0.5, y: 0.5, hand: 'Left', finger: target.finger, t: now, mmX: 102, mmY: 101 }], now);
+  assert.equal(wiz.idx, 1, 'после двух нажатий клавиша записана');
+  assert.ok(wiz.learned[target.ids[0]], 'точка сохранена');
+  assert.equal(wiz.learned[target.ids[0]].reps, 2);
+  assert.ok(wiz.learned[target.ids[0]].spreadMm >= 0);
   wiz.cancel();
 });
