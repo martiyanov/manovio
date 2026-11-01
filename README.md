@@ -173,6 +173,11 @@ pyautogui). Один раз:
 Подробности, диагностика и ограничения —
 [docs/calibration-sheets.md](docs/calibration-sheets.md).
 
+### Исследование задержки и смежных продуктов
+
+Полный отчёт: [docs/research-latency-and-products.md](docs/research-latency-and-products.md) — бюджет задержки, замеры MediaPipe/тап-детектора, варианты железа и матрица смежных продуктов (accessibility, жесты, жестовый язык, B2B).
+Инструмент замеров: `node tools/latency-probe.mjs`.
+
 ### Разбор диагностики
 
 После мастера нажмите «Настройки → QWERTY → скачать диагностику калибровки».
@@ -304,6 +309,7 @@ node tools/qa-probe.mjs # 22 независимые QA-проверки (по ж
 - `tests/replay.test.mjs` — replay записи с landmark-кадрами: JSONL → движок → текст.
 - `tests/tap-fallback.test.mjs` — мягкие тапы, отсутствие дублей и ложных
   срабатываний при переносе/повороте кисти.
+- `tools/latency-probe.mjs` — замер MediaPipe и задержки тап-детектора.
 - `tests/sheet.test.mjs` — печатный лист: гомография, обратная проекция, метрики,
   автопоиск 4 маркеров на синтетическом кадре.
 - `tests/personal.test.mjs` — личная раскладка: ячейки Вороного, запись точек,

@@ -269,7 +269,11 @@ export class TapDetector {
             f.up += -relY;
             const others = FINGERS.filter((o) => o !== finger);
             const otherRelMax = Math.max(0, ...others.map((o) => Math.abs(hand.fingers[o]?.relY ?? 0)));
-            if (f.up >= Math.max(this.opts.travelBackTh, f.down * 0.25) && otherRelMax <= Math.max(0.0015, this.opts.travelTh * 0.15)) {
+            const stoppedAtBottom = speed <= 0.5 && tMs - f.armT >= 30 && Math.abs(relY) <= 0.0025;
+            if (
+              (f.up >= Math.max(this.opts.travelBackTh, f.down * 0.25) || stoppedAtBottom) &&
+              otherRelMax <= Math.max(0.0015, this.opts.travelTh * 0.15)
+            ) {
               const travel = f.down;
               st.arm = false;
               st.peak = 0;
