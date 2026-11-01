@@ -257,9 +257,12 @@ try {
     const target = wizard.target;
     const d1 = applyHomography(map, { x: 100, y: 110 });
     const d2 = applyHomography(map, { x: 102, y: 111 });
+    const d3 = applyHomography(map, { x: 101, y: 112 });
     wizard.update({}, [{ x: d1.x, y: d1.y, hand: 'Left', finger: target.finger, t: now + 50 }], now + 50);
     const afterFirst = wizard.idx;
     wizard.update({}, [{ x: d2.x, y: d2.y, hand: 'Left', finger: target.finger, t: now + 100 }], now + 100);
+    const afterSecond = Boolean(wizard.pending);
+    wizard.update({}, [{ x: d3.x, y: d3.y, hand: 'Left', finger: target.finger, t: now + 150 }], now + 150);
     const pending = Boolean(wizard.pending);
     document.querySelector('#btn-wizard-ok').click();
     return {
@@ -267,6 +270,7 @@ try {
       started,
       settled,
       afterFirst,
+      afterSecond,
       pending,
       idx: wizard.idx,
       learned: Object.keys(wizard.learned).length,
@@ -283,12 +287,12 @@ try {
   } else {
     fail('лист: нет гейта покоя', JSON.stringify(sheetState));
   }
-  if (sheetState.settled.phase === 'verify' && sheetState.settled.template === 42 && sheetState.settled.reps === 2) {
-    pass('лист: примерная карта и повторы', `${sheetState.settled.template} клавиш, ${sheetState.settled.reps} нажатия`);
+  if (sheetState.settled.phase === 'verify' && sheetState.settled.template === 42 && sheetState.settled.reps === 3) {
+    pass('лист: примерная карта и 3 нажатия', `${sheetState.settled.template} клавиш, ${sheetState.settled.reps} нажатия`);
   } else {
     fail('лист: примерная карта не построилась', JSON.stringify(sheetState));
   }
-  if (sheetState.afterFirst === 0 && sheetState.pending && sheetState.idx === 1 && sheetState.learned === 1) {
+  if (sheetState.afterFirst === 0 && !sheetState.afterSecond && sheetState.pending && sheetState.idx === 1 && sheetState.learned === 1) {
     pass('лист: клавиша записана после подтверждения', `разброс ${sheetState.spread} мм`);
   } else {
     fail('лист: подтверждение области не сработало', JSON.stringify(sheetState));

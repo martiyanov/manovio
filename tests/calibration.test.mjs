@@ -313,3 +313,29 @@ test('калибровка по сетке: нажатие чужой рукой
   assert.equal(wiz.diagnostics.at(-1).status, 'wrong');
   wiz.cancel();
 });
+
+test('калибровка по сетке: откат назад и подтверждение предыдущей клавиши', () => {
+  const kb = new SplitKeyboard();
+  const tap = new TapDetector();
+  const wiz = new CalibrationWizard(kb, tap, {
+    skipHome: true,
+    capture: true,
+    sheetMode: true,
+    captureRepsHome: 1,
+    captureReps: 1,
+    positionOf: (event) => ({ x: event.mmX, y: event.mmY }),
+  });
+  wiz.start(0);
+  const first = wiz.target;
+  wiz.update({}, [{ x: 0.5, y: 0.5, hand: 'Left', finger: first.finger, t: 10, mmX: 100, mmY: 100 }], 10);
+  assert.ok(wiz.confirm(20));
+  const second = wiz.target;
+  wiz.update({}, [{ x: 0.5, y: 0.5, hand: 'Left', finger: second.finger, t: 30, mmX: 115, mmY: 100 }], 30);
+  assert.ok(wiz.confirm(40));
+  assert.equal(wiz.idx, 2);
+  assert.ok(wiz.back(50), 'откат назад');
+  assert.equal(wiz.idx, 1, 'вернулись к предыдущей');
+  assert.equal(wiz.pending.target.ids[0], second.ids[0], 'показываем предыдущую область');
+  assert.equal(wiz.learned[second.ids[0]], undefined, 'неподтверждённая точка убрана');
+  wiz.cancel();
+});

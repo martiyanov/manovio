@@ -90,6 +90,7 @@ export class CalibrationWizard {
     this.captureSamples = [];
     this.template = [];
     this.pending = null;
+    this.history = [];
     this.ok = 0;
     this.skipped = 0;
     this.failed = 0;
@@ -166,11 +167,12 @@ export class CalibrationWizard {
         phase: 'verify',
         step: '2/2',
         title: 'Калибровка: подтвердите область',
-        hint: `Клавиша «${this.pending.target.label}»: проверьте подсвеченную область. Если удобно — нажмите «Подтверждаю»; если нет — «Повторить» и покажите ещё раз.`,
+        hint: `Клавиша «${this.pending.target.label}»: проверьте область. Её можно перетащить мышкой или подвинуть стрелками; затем «Подтверждаю» или «Повторить».`,
         targetLabel: `область «${this.pending.target.label}»`,
         targetIds: this.pending.target.ids || [],
         progress: this.progress,
         canSkip: true,
+        canBack: this.history.length > 0,
         confirm: true,
         nowMs,
       };
@@ -219,6 +221,7 @@ export class CalibrationWizard {
         targetIds: target?.ids || [],
         progress: this.progress,
         canSkip: true,
+        canBack: this.history.length > 0,
         capture: true,
         nowMs,
       };
@@ -525,6 +528,15 @@ export class CalibrationWizard {
   confirm(nowMs = this.lastNow) {
     if (!this.pending) return false;
     const p = this.pending;
+    this.history.push({
+      idx: this.idx,
+      ok: this.ok,
+      failed: this.failed,
+      skipped: this.skipped,
+      diagnosticsLength: this.diagnostics.length,
+      id: p.target.ids[0],
+      pending: { ...p, target: p.target, samples: p.samples.slice() },
+    });
     const spread = Math.round(p.spread * 10) / 10;
     this.learned[p.target.ids[0]] = {
       x: Math.round(p.x * 10) / 10,
@@ -576,11 +588,37 @@ export class CalibrationWizard {
     return true;
   }
 
+  /** Вернуться к предыдущей подтверждённой клавише (откат). */
+  back(nowMs = this.lastNow) {
+    if (this.phase !== 'verify' || !this.history.length) return false;
+    const h = this.history.pop();
+    delete this.learned[h.id];
+    this.diagnostics.length = h.diagnosticsLength;
+    this.ok = h.ok;
+    this.failed = h.failed;
+    this.skipped = h.skipped;
+    this.idx = h.idx;
+    this.pending = h.pending;
+    this.captureSamples = [];
+    this.attempts = 0;
+    this.targetT0 = nowMs;
+    return true;
+  }
+
   /** Пропустить текущую клавишу (в диагностику попадёт как skipped). */
   skip(nowMs = this.lastNow) {
     if (this.phase !== 'verify') return false;
     const target = this.target;
     if (!target) return false;
+    this.history.push({
+      idx: this.idx,
+      ok: this.ok,
+      failed: this.failed,
+      skipped: this.skipped,
+      diagnosticsLength: this.diagnostics.length,
+      id: target.ids[0],
+      pending: null,
+    });
     this.diagnostics.push({
       id: target.ids[0],
       kind: target.kind,

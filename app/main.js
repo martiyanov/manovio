@@ -1022,6 +1022,8 @@ function updateWizardButtons() {
     const key = $('wizard-confirm-key');
     if (key) key.textContent = `«${wiz.pending.target.label}»`;
   }
+  const back = $('btn-wizard-back');
+  if (back) back.hidden = !(wiz && wiz.captureMode && wiz.history && wiz.history.length > 0);
 }
 
 function updateCalibrateButton() {
@@ -1056,8 +1058,8 @@ function onCalibrate() {
           sheetMode: true,
           settleMs: 1200,
           templateOf: () => sheetTemplateFromHands(),
-          captureRepsHome: 2,
-          captureReps: 1,
+          captureRepsHome: 3,
+          captureReps: 3,
           positionOf: (tap) => sheetPointOf(tap),
         }
       : {},
@@ -1710,6 +1712,65 @@ function bindUI() {
     state.wizardView = wizard.view(now);
     updateWizardButtons();
   });
+  $('btn-wizard-back').addEventListener('click', () => {
+    const wizard = state.wizard;
+    if (!wizard?.back) return;
+    const now = state.now || performance.now();
+    if (!wizard.back(now)) return;
+    state.wizardMessage = 'вернулись к предыдущей клавише';
+    state.wizardView = wizard.view(now);
+    updateWizardButtons();
+    updateCalibrateButton();
+  });
+  document.querySelectorAll('[data-nx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const wizard = state.wizard;
+      if (!wizard?.pending) return;
+      const step = 1.5; // мм за клик
+      const nx = Number(btn.dataset.nx) * step;
+      const ny = Number(btn.dataset.ny) * step;
+      wizard.pending.x = Math.max(0, Math.min(297, wizard.pending.x + nx));
+      wizard.pending.y = Math.max(0, Math.min(210, wizard.pending.y + ny));
+      state.wizardView = wizard.view(state.now || performance.now());
+      state.wizardMessage = `область сдвинута: (${wizard.pending.x.toFixed(0)}, ${wizard.pending.y.toFixed(0)}) мм`;
+      updateWizardButtons();
+    });
+  });
+  let pendingDrag = null;
+  stage.addEventListener('pointerdown', (event) => {
+    const wizard = state.wizard;
+    if (!wizard?.pending || !state.settings.sheetMap) return;
+    const rect = stage.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const display = screenToDisplay(
+      (event.clientX - rect.left) / rect.width,
+      (event.clientY - rect.top) / rect.height,
+    );
+    const center = applyHomography(state.settings.sheetMap, { x: wizard.pending.x, y: wizard.pending.y });
+    const distPx = Math.hypot(display.x - center.x, display.y - center.y) * rect.width;
+    if (distPx > 70) return;
+    pendingDrag = { pointerId: event.pointerId };
+    stage.setPointerCapture?.(event.pointerId);
+    event.preventDefault();
+  });
+  stage.addEventListener('pointermove', (event) => {
+    if (!pendingDrag) return;
+    const wizard = state.wizard;
+    if (!wizard?.pending) return;
+    const rect = stage.getBoundingClientRect();
+    const display = screenToDisplay(
+      (event.clientX - rect.left) / rect.width,
+      (event.clientY - rect.top) / rect.height,
+    );
+    const mm = sheetPointOf({ x: display.x, y: display.y });
+    if (!mm) return;
+    wizard.pending.x = Math.max(0, Math.min(297, mm.x));
+    wizard.pending.y = Math.max(0, Math.min(210, mm.y));
+    state.wizardView = wizard.view(state.now || performance.now());
+  });
+  const endDrag = () => { pendingDrag = null; };
+  stage.addEventListener('pointerup', endDrag);
+  stage.addEventListener('pointercancel', endDrag);
   $('btn-wizard-skip').addEventListener('click', () => {
     if (!state.wizard) return;
     const wizard = state.wizard;

@@ -789,3 +789,11 @@ body {
 .wizard-confirm span { font-size: 13px; color: #cbd5e1; }
 .wizard-confirm b { color: #22d3ee; }
 .wizard-confirm .btn { margin: 0; }
+
+.wizard-nudge { display: inline-flex; gap: 4px; }
+.wizard-confirm .btn-nudge {
+  min-width: 30px;
+  padding: 6px 8px;
+  font-size: 13px;
+  line-height: 1;
+}
