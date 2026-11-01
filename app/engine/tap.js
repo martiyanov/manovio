@@ -28,6 +28,11 @@ const DEFAULT_TAP = {
   armTimeoutMs: 300, // разгон без торможения — это движение, а не тап
   refractoryMs: 150, // один палец не печатает чаще ~6 раз/с
   missingResetMs: 220, // пропажа пальца дольше — старые скорости не в счёт
+  // Резервный детектор мягких тапов: суммарный вертикальный ход вниз и
+  // обратно (в долях кадра), не зависит от порога скорости.
+  travelTh: 0.010,
+  travelBackTh: 0.004,
+  travelWindowMs: 420,
 };
 
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
@@ -145,7 +150,10 @@ export class TapDetector {
         const key = `${role}:${finger}`;
         let st = this.states.get(key);
         if (!st) {
-          st = { arm: false, armT: 0, peak: 0, peakVy: 0, peakVz: 0, lastFire: -Infinity, lastT: -Infinity, lastSpeed: 0 };
+          st = {
+            arm: false, armT: 0, peak: 0, peakVy: 0, peakVz: 0, lastFire: -Infinity, lastT: -Infinity, lastSpeed: 0,
+            fall: { arm: false, down: 0, up: 0, t0: 0, armT: 0 },
+          };
           this.states.set(key, st);
         }
         if (tMs - st.lastT > this.opts.missingResetMs) {
@@ -154,6 +162,7 @@ export class TapDetector {
           st.peakVy = 0;
           st.peakVz = 0;
           st.lastSpeed = 0;
+          st.fall = { arm: false, down: 0, up: 0, t0: 0, armT: 0 };
         }
         st.lastT = tMs;
 
@@ -164,6 +173,7 @@ export class TapDetector {
         const vz = (m.vz ?? 0) * this.zSign;
         const vzRaw = (m.vzRaw ?? vz) * this.zSign;
 
+        const relY = m.relY ?? 0;
         const calmPrev = st.lastSpeed < 1.0;
         st.lastSpeed = speedRaw;
         // Сгиб (для аккордного режима/соседних пальцев) — только из покоя.
@@ -180,8 +190,8 @@ export class TapDetector {
         }
 
         const inRefractory = tMs - st.lastFire < this.opts.refractoryMs;
-        if (!st.arm) continue;
 
+        if (st.arm) {
         st.peak = Math.max(st.peak, speed);
         st.peakVy = Math.max(st.peakVy, vy);
         st.peakVz = Math.max(st.peakVz, vz);
@@ -205,6 +215,7 @@ export class TapDetector {
           st.peakVy = 0;
           st.peakVz = 0;
           st.lastFire = tMs;
+          st.fall = { arm: false, down: 0, up: 0, t0: 0, armT: 0 };
           const pos = m.displayTip ?? m.rawTip ?? m.tip;
           events.push({
             hand: role,
@@ -219,6 +230,73 @@ export class TapDetector {
             peakVy,
             peakVz,
           });
+        }
+        }
+
+        // Резервный путь: мягкий тап с ходом вниз и возвратом.
+        if (!inRefractory) {
+          const f = st.fall;
+          if (f.arm && tMs - f.armT > this.opts.travelWindowMs) {
+            st.fall = { arm: false, down: 0, up: 0, t0: 0, armT: 0 };
+          } else if (!f.arm) {
+            if (relY > 0) {
+              if (!f.down) f.t0 = tMs;
+              f.down += relY;
+              if (f.down >= this.opts.travelTh) {
+                // Мягкий тап должен быть движением ИМЕННО этого пальца,
+                // а не поворотом всей кисти (тогда двигаются все пальцы).
+                const others = FINGERS.filter((o) => o !== finger);
+                const otherMax = Math.max(0, ...others.map((o) => hand.fingers[o]?.tipSpeed ?? 0));
+                const otherRelMax = Math.max(0, ...others.map((o) => Math.abs(hand.fingers[o]?.relY ?? 0)));
+                // При повороте/переносе кисти соседние пальцы тоже едут;
+                // у настоящего тапа соседи почти неподвижны.
+                const dominant =
+                  speed >= Math.max(0.35, otherMax * 1.15) && otherRelMax <= Math.max(0.0015, this.opts.travelTh * 0.15);
+                if (dominant) {
+                  f.arm = true;
+                  f.armT = tMs;
+                  f.up = 0;
+                } else {
+                  f.down = 0;
+                  f.t0 = 0;
+                }
+              }
+            } else if (relY < 0) {
+              f.down = 0;
+              f.t0 = 0;
+            }
+          } else if (relY < 0) {
+            f.up += -relY;
+            const others = FINGERS.filter((o) => o !== finger);
+            const otherRelMax = Math.max(0, ...others.map((o) => Math.abs(hand.fingers[o]?.relY ?? 0)));
+            if (f.up >= Math.max(this.opts.travelBackTh, f.down * 0.25) && otherRelMax <= Math.max(0.0015, this.opts.travelTh * 0.15)) {
+              const travel = f.down;
+              st.arm = false;
+              st.peak = 0;
+              st.peakVy = 0;
+              st.peakVz = 0;
+              st.lastFire = tMs;
+              st.fall = { arm: false, down: 0, up: 0, t0: 0, armT: 0 };
+              const pos = m.displayTip ?? m.rawTip ?? m.tip;
+              events.push({
+                hand: role,
+                finger,
+                x: pos.x,
+                y: pos.y,
+                t: tMs,
+                speed,
+                vy,
+                vz,
+                peak: Math.max(st.peak, speed),
+                peakVy: Math.max(st.peakVy, vy),
+                peakVz: Math.max(st.peakVz, vz),
+                fallback: true,
+                travel,
+              });
+            } else if (otherRelMax > Math.max(0.0015, this.opts.travelTh * 0.15)) {
+              st.fall = { arm: false, down: 0, up: 0, t0: 0, armT: 0 };
+            }
+          }
         }
       }
     }

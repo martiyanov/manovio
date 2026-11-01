@@ -42,7 +42,7 @@ const DEFAULT_SETTINGS = {
   showSkeleton: true,
   gridDwellMs: 320,
   tapEnabled: true,
-  tapSensitivity: 1,
+  tapSensitivity: 1.25,
   gridRect: { ...DEFAULT_GRID_RECT },
   // QWERTY: переезд клавиатуры только после стольких мс неподвижности кисти.
   qwertyRelocateMs: 3000,
@@ -239,6 +239,9 @@ function createEngine() {
     state.qwerty.setCalibration(s.qwertyProfile);
     state.tap.applyTuning(s.qwertyProfile.tuning);
   }
+  // Личная раскладка по сетке хранит свои пороги тапа; применяем их после
+  // профиля кисти, иначе после перезагрузки настройки теряются.
+  if (s.personalLayout?.tuning) state.tap.applyTuning(s.personalLayout.tuning);
   state.mouse.sens = s.mouseSens;
   state.mouse.invertX = s.mouseInvertX;
   state.mouse.invertY = s.mouseInvertY;

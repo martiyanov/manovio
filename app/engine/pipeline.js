@@ -247,6 +247,11 @@ export class HandAnalyzer {
         vzRaw,
         vy: median3(st.vyHist),
         vyRaw,
+        // Компенсированный сдвиг кадра: резервный детектор тапов считает
+        // суммарный вертикальный ход пальца вниз/обратно.
+        relX,
+        relY,
+        relZ,
         rawTip: raw,
         // Позиция для сетки/оверлея: зеркальная, как на экране.
         displayTip: { x: 1 - raw[0] / aspect, y: raw[1] },
