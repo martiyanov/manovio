@@ -260,11 +260,14 @@ try {
     wizard.update({}, [{ x: d1.x, y: d1.y, hand: 'Left', finger: target.finger, t: now + 50 }], now + 50);
     const afterFirst = wizard.idx;
     wizard.update({}, [{ x: d2.x, y: d2.y, hand: 'Left', finger: target.finger, t: now + 100 }], now + 100);
+    const pending = Boolean(wizard.pending);
+    document.querySelector('#btn-wizard-ok').click();
     return {
       applied,
       started,
       settled,
       afterFirst,
+      pending,
       idx: wizard.idx,
       learned: Object.keys(wizard.learned).length,
       spread: wizard.learned[target.ids[0]]?.spreadMm,
@@ -285,10 +288,10 @@ try {
   } else {
     fail('лист: примерная карта не построилась', JSON.stringify(sheetState));
   }
-  if (sheetState.afterFirst === 0 && sheetState.idx === 1 && sheetState.learned === 1) {
-    pass('лист: клавиша записана после двух нажатий', `разброс ${sheetState.spread} мм`);
+  if (sheetState.afterFirst === 0 && sheetState.pending && sheetState.idx === 1 && sheetState.learned === 1) {
+    pass('лист: клавиша записана после подтверждения', `разброс ${sheetState.spread} мм`);
   } else {
-    fail('лист: повторные нажатия не сработали', JSON.stringify(sheetState));
+    fail('лист: подтверждение области не сработало', JSON.stringify(sheetState));
   }
 
   // Для скриншота: показываем синтетические руки поверх секторов (presence

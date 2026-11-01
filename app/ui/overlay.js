@@ -70,6 +70,26 @@ function drawSheet(ctx, s, w, h, k) {
       ctx.textBaseline = 'middle';
       drawTextUpright(ctx, cell.label || cell.key || '', cell.center.x * w, cell.center.y * h);
     }
+    // Область, которую нужно подтвердить для текущей клавиши.
+    if (sheet.pendingArea) {
+      const pts = sheet.pendingArea.points.map((p) => [p.x * w, p.y * h]);
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(250, 204, 21, 0.20)';
+      ctx.fill();
+      ctx.setLineDash([4 * k, 3 * k]);
+      ctx.lineWidth = 2 * k;
+      ctx.strokeStyle = '#fbbf24';
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = `700 ${Math.max(9, 11 * k)}px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      drawTextUpright(ctx, `«${sheet.pendingArea.label}»`, sheet.pendingArea.center.x * w, sheet.pendingArea.center.y * h);
+    }
     // Уже подтверждённые точки и текущие повторы.
     for (const p of sheet.preview || []) {
       const x = p.display.x * w;

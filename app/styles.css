@@ -773,3 +773,19 @@ body {
   .cheat-hand[data-role="Right"] .cheat-dot.on { background: #666; border-color: #666; }
   .modal-window h2 { font-size: 18px; }
 }
+
+.wizard-confirm {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 10px 0 0;
+  padding: 10px 14px;
+  border: 1px solid rgba(34, 211, 238, 0.55);
+  border-radius: 12px;
+  background: rgba(13, 23, 38, 0.9);
+}
+.wizard-confirm[hidden] { display: none !important; }
+.wizard-confirm span { font-size: 13px; color: #cbd5e1; }
+.wizard-confirm b { color: #22d3ee; }
+.wizard-confirm .btn { margin: 0; }

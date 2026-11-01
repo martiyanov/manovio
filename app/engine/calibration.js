@@ -89,6 +89,7 @@ export class CalibrationWizard {
     this.learned = {};
     this.captureSamples = [];
     this.template = [];
+    this.pending = null;
     this.ok = 0;
     this.skipped = 0;
     this.failed = 0;
@@ -160,6 +161,20 @@ export class CalibrationWizard {
   view(nowMs = this.lastNow) {
     if (!this.active) return null;
     const target = this.target;
+    if (this.captureMode && this.pending) {
+      return {
+        phase: 'verify',
+        step: '2/2',
+        title: 'Калибровка: подтвердите область',
+        hint: `Клавиша «${this.pending.target.label}»: проверьте подсвеченную область. Если удобно — нажмите «Подтверждаю»; если нет — «Повторить» и покажите ещё раз.`,
+        targetLabel: `область «${this.pending.target.label}»`,
+        targetIds: this.pending.target.ids || [],
+        progress: this.progress,
+        canSkip: true,
+        confirm: true,
+        nowMs,
+      };
+    }
     if (this.phase === 'settle') {
       return {
         phase: 'settle',
@@ -234,6 +249,10 @@ export class CalibrationWizard {
     if (!this.active) return out;
     const dt = this.lastNow ? Math.min(120, Math.max(0, nowMs - this.lastNow)) : 0;
     this.lastNow = nowMs;
+    if (this.captureMode && this.pending) {
+      out.message = 'проверьте область клавиши и нажмите «Подтверждаю» или «Повторить»';
+      return out;
+    }
 
     if (this.phase === 'settle') {
       const both = Boolean(hands?.Left && hands?.Right);
@@ -454,38 +473,19 @@ export class CalibrationWizard {
       };
     }
 
-    this.learned[target.ids[0]] = {
-      x: Math.round(meanX * 10) / 10,
-      y: Math.round(meanY * 10) / 10,
-      key: target.token || target.key,
-      token: target.token || null,
-      label: target.label,
-      kind: target.kind,
-      side: target.side,
-      finger: target.finger,
-      extra: target.extra ?? null,
-      row: target.row ?? null,
-      slot: target.slot ?? null,
-      capturedFinger: tap.finger || null,
-      capturedHand: tap.hand || null,
-      reps: this.captureSamples.length,
-      spreadMm: Math.round(spread * 10) / 10,
+    this.pending = {
+      target,
+      x: meanX,
+      y: meanY,
+      spread,
+      samples: this.captureSamples.slice(),
+      fingerMismatch: Boolean(base.fingerMismatch),
+      t: nowMs,
     };
-    base.status = 'ok';
-    base.attempt = 1;
-    base.got = `(${meanX.toFixed(0)}, ${meanY.toFixed(0)}) мм`;
-    base.projected = { xMm: meanX, yMm: meanY };
-    base.reps = this.captureSamples.length;
-    base.spreadMm = Math.round(spread * 10) / 10;
-    this.attempts = 0;
-    this.ok += 1;
-    this.diagnostics.push(base);
-    this.idx += 1;
     this.captureSamples = [];
-    this.targetT0 = nowMs;
     return {
-      advanced: true,
-      message: `«${target.label}» → (${meanX.toFixed(0)}, ${meanY.toFixed(0)}) мм${base.fingerMismatch ? ' (другим пальцем)' : ''}; ${this.idx}/${this.targets.length}`,
+      advanced: false,
+      message: `область «${target.label}» готова — подтвердите (${Math.round(meanX)}, ${Math.round(meanY)} мм)`,
     };
   }
 
@@ -521,6 +521,61 @@ export class CalibrationWizard {
       .filter(Boolean);
   }
 
+  /** Подтвердить показанную область и перейти к следующей клавише. */
+  confirm(nowMs = this.lastNow) {
+    if (!this.pending) return false;
+    const p = this.pending;
+    const spread = Math.round(p.spread * 10) / 10;
+    this.learned[p.target.ids[0]] = {
+      x: Math.round(p.x * 10) / 10,
+      y: Math.round(p.y * 10) / 10,
+      key: p.target.token || p.target.key,
+      token: p.target.token || null,
+      label: p.target.label,
+      kind: p.target.kind,
+      side: p.target.side,
+      finger: p.target.finger,
+      extra: p.target.extra ?? null,
+      row: p.target.row ?? null,
+      slot: p.target.slot ?? null,
+      capturedFinger: p.samples[p.samples.length - 1]?.finger || null,
+      capturedHand: p.samples[p.samples.length - 1]?.hand || null,
+      reps: p.samples.length,
+      spreadMm: spread,
+    };
+    this.diagnostics.push({
+      id: p.target.ids[0],
+      kind: p.target.kind,
+      expected: p.target.token || p.target.key,
+      got: `(${p.x.toFixed(0)}, ${p.y.toFixed(0)}) мм`,
+      status: 'ok',
+      attempt: 1,
+      t: Math.round(nowMs),
+      tap: null,
+      projected: { xMm: p.x, yMm: p.y },
+      reps: p.samples.length,
+      spreadMm: spread,
+      fingerMismatch: p.fingerMismatch,
+    });
+    this.ok += 1;
+    this.idx += 1;
+    this.attempts = 0;
+    this.targetT0 = nowMs;
+    this.pending = null;
+    this.captureSamples = [];
+    return true;
+  }
+
+  /** Не подтверждать область — показать клавишу заново. */
+  retry(nowMs = this.lastNow) {
+    if (!this.pending) return false;
+    this.pending = null;
+    this.captureSamples = [];
+    this.attempts = 0;
+    this.targetT0 = nowMs;
+    return true;
+  }
+
   /** Пропустить текущую клавишу (в диагностику попадёт как skipped). */
   skip(nowMs = this.lastNow) {
     if (this.phase !== 'verify') return false;
@@ -541,6 +596,7 @@ export class CalibrationWizard {
     this.idx += 1;
     this.attempts = 0;
     this.captureSamples = [];
+    this.pending = null;
     this.targetT0 = nowMs;
     return true;
   }

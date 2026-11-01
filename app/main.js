@@ -681,7 +681,7 @@ function sheetView() {
   const metrics = state.sheetMetrics || sheetMetrics(map);
   const hot = new Set();
 
-  if (personalActive()) {
+  if (personalActive() && !state.wizard?.captureMode) {
     const split = personalCellsBySide(state.personalLayout);
     const cells = [...split.L, ...split.R];
     const keys = cells.map((cell) => ({
@@ -735,7 +735,22 @@ function sheetView() {
       center: applyHomography(map, { x: cell.x, y: cell.y }),
     }));
   }
-  return { grid: true, lines, points, preview, template, hot, metrics };
+  let pendingArea = null;
+  const pending = state.wizard?.pending;
+  if (pending) {
+    const radius = Math.max(10, (pending.spread || 0) + 7);
+    const pts = [];
+    for (let i = 0; i < 40; i++) {
+      const a = (i / 40) * Math.PI * 2;
+      pts.push(applyHomography(map, { x: pending.x + Math.cos(a) * radius, y: pending.y + Math.sin(a) * radius }));
+    }
+    pendingArea = {
+      points: pts,
+      center: applyHomography(map, { x: pending.x, y: pending.y }),
+      label: pending.target.label,
+    };
+  }
+  return { grid: true, lines, points, preview, template, pendingArea, hot, metrics };
 }
 
 function saveCalibrationReport(report) {
@@ -797,6 +812,7 @@ function handleWizardDone(profile) {
     state.wizardMessage = '';
     state.qwertyResolver.reset();
     state.tap.reset();
+    updateWizardButtons();
     updateCalibrateButton();
     updateSheetUI();
     const s = profile.diagnostics || {};
@@ -814,6 +830,7 @@ function handleWizardDone(profile) {
     state.wizardMessage = '';
     state.qwertyResolver.reset();
     state.tap.reset();
+    updateWizardButtons();
     updateCalibrateButton();
     const s = profile.diagnostics || {};
     panels.setLast([], `проверка листа: ${profile.verified ?? 0}/${s.total ?? 0} клавиш, пропущено ${profile.skipped ?? 0}, ошибок ${profile.failed ?? 0}`);
@@ -830,6 +847,7 @@ function handleWizardDone(profile) {
   state.wizardMessage = '';
   state.qwertyResolver.reset();
   state.tap.reset();
+  updateWizardButtons();
   updateCalibrateButton();
   const tuned = profile.tuning ? 'пороги подстроены' : 'пороги базовые';
   const s = profile.diagnostics || {};
@@ -850,6 +868,7 @@ function processQwerty(hands, tMs) {
     const res = state.wizard.update(hands, taps, tMs);
     state.wizardMessage = res.message || '';
     state.wizardView = res.done ? null : state.wizard.view(tMs);
+    updateWizardButtons();
     updateCalibrateButton();
     if (res.done) handleWizardDone(res.profile);
     return;
@@ -994,6 +1013,17 @@ function quickCalibrate() {
   return done;
 }
 
+function updateWizardButtons() {
+  const wiz = state.wizard;
+  const bar = $('wizard-confirm');
+  const pending = Boolean(wiz?.pending);
+  if (bar) bar.hidden = !pending;
+  if (pending) {
+    const key = $('wizard-confirm-key');
+    if (key) key.textContent = `«${wiz.pending.target.label}»`;
+  }
+}
+
 function updateCalibrateButton() {
   const btn = $('btn-calibrate');
   if (btn) {
@@ -1010,6 +1040,7 @@ function onCalibrate() {
     state.wizard = null;
     state.wizardView = null;
     state.wizardMessage = '';
+    updateWizardButtons();
     updateCalibrateButton();
     panels.setLast([], state.qwerty.ready ? 'калибровка отменена — клавиатура зафиксирована по текущей позе' : 'калибровка отменена');
     return;
@@ -1033,6 +1064,7 @@ function onCalibrate() {
   );
   state.wizard.start(state.now || performance.now());
   state.wizardView = state.wizard.view(state.now || performance.now());
+  updateWizardButtons();
   state.wizardMessage = sheetMode
     ? 'положите руки на сетку и не двигайте — строим примерную карту'
     : 'положите руки свободно на стол';
@@ -1654,6 +1686,30 @@ function bindUI() {
 
   $('btn-demo').addEventListener('click', () => (state.demo ? stopDemo() : startDemo()));
   $('btn-calibrate').addEventListener('click', onCalibrate);
+  $('btn-wizard-ok').addEventListener('click', () => {
+    const wizard = state.wizard;
+    if (!wizard?.pending) return;
+    const now = state.now || performance.now();
+    wizard.confirm(now);
+    const res = wizard.update(state.hands, [], now);
+    if (res.done) {
+      handleWizardDone(res.profile);
+      return;
+    }
+    state.wizardMessage = res.message || '';
+    state.wizardView = wizard.view(now);
+    updateWizardButtons();
+    updateCalibrateButton();
+  });
+  $('btn-wizard-retry').addEventListener('click', () => {
+    const wizard = state.wizard;
+    if (!wizard?.pending) return;
+    const now = state.now || performance.now();
+    wizard.retry(now);
+    state.wizardMessage = 'покажите клавишу заново';
+    state.wizardView = wizard.view(now);
+    updateWizardButtons();
+  });
   $('btn-wizard-skip').addEventListener('click', () => {
     if (!state.wizard) return;
     const wizard = state.wizard;
@@ -1665,6 +1721,7 @@ function bindUI() {
     }
     state.wizardMessage = res.message || '';
     state.wizardView = wizard.view(state.now);
+    updateWizardButtons();
     updateCalibrateButton();
   });
   $('btn-calib-reset').addEventListener('click', () => {

@@ -220,8 +220,11 @@ test('калибровка по сетке: клавиши записывают�
     100,
   );
   assert.equal(res.done, false);
+  assert.equal(wiz.idx, 0, 'после нажатия ждём подтверждения области');
+  assert.ok(wiz.pending, 'область подготовлена');
+  assert.equal(wiz.learned[target.ids[0]], undefined, 'до подтверждения не сохраняется');
+  assert.ok(wiz.confirm(120), 'подтверждаем область');
   assert.equal(wiz.idx, 1, 'клавиша записана');
-  assert.equal(wiz.diagnostics.at(-1).status, 'ok');
   const captured = wiz.capturePoints.find((p) => p.id === target.ids[0]);
   assert.ok(captured, 'точка клавиши сохранена');
   assert.equal(captured.x, 120);
@@ -275,7 +278,11 @@ test('калибровка по сетке: ждём неподвижные ру
   assert.match(res.message || '', /нажмите ещё/);
   now += 50;
   res = wiz.update({}, [{ x: 0.5, y: 0.5, hand: 'Left', finger: target.finger, t: now, mmX: 102, mmY: 101 }], now);
-  assert.equal(wiz.idx, 1, 'после двух нажатий клавиша записана');
+  assert.equal(wiz.idx, 0, 'после двух нажатий ждём подтверждения');
+  assert.ok(wiz.pending, 'область для подтверждения готова');
+  assert.equal(wiz.pending.samples.length, 2);
+  assert.ok(wiz.confirm(now + 50), 'подтверждаем область');
+  assert.equal(wiz.idx, 1, 'после подтверждения клавиша записана');
   assert.ok(wiz.learned[target.ids[0]], 'точка сохранена');
   assert.equal(wiz.learned[target.ids[0]].reps, 2);
   assert.ok(wiz.learned[target.ids[0]].spreadMm >= 0);
