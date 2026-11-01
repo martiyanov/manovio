@@ -394,6 +394,9 @@ export class CalibrationWizard {
     if (!pos) problem = 'тап вне листа / нет привязки';
     else if (pos.x < 0 || pos.x > SHEET.widthMm || pos.y < 0 || pos.y > SHEET.heightMm) {
       problem = 'тап вне листа';
+    } else if (tap.hand && ROLE[target.side] !== tap.hand) {
+      problem = 'нажата не та рука';
+      base.fingerMismatch = true;
     }
     if (!problem) {
       for (const [otherId, k] of Object.entries(this.learned)) {

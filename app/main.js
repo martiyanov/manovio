@@ -21,7 +21,7 @@ import { MouseBridge } from './ui/mouse.js';
 import { ClickSound } from './ui/sound.js';
 import { normalizeOrientation, videoTransform, overlayTransform, ORIENTATION_LABELS } from './engine/orientation.js';
 import { SHEET, homographyFromQuad, applyHomography, invertHomography, projectSheetKeys, sheetCellFor, sheetMetrics } from './engine/sheet.js';
-import { personalCellFor, personalCells } from './engine/personal.js';
+import { personalCellFor, personalCells, personalCellsBySide } from './engine/personal.js';
 import { detectSheetMarkers } from './engine/sheet-detect.js';
 import { demoFrames } from './engine/synth.js';
 import { drawOverlay, syncCanvas } from './ui/overlay.js';
@@ -682,7 +682,8 @@ function sheetView() {
   const hot = new Set();
 
   if (personalActive()) {
-    const cells = personalCells(state.personalLayout);
+    const split = personalCellsBySide(state.personalLayout);
+    const cells = [...split.L, ...split.R];
     const keys = cells.map((cell) => ({
       ...cell,
       corners: cell.points.map((p) => applyHomography(map, p)),
@@ -694,7 +695,7 @@ function sheetView() {
       for (const finger of ['thumb', 'index', 'middle', 'ring', 'pinky']) {
         const tip = hand.tips?.[finger];
         if (!tip) continue;
-        const cell = personalCellFor(state.personalLayout, map, { x: tip.x, y: tip.y, finger });
+        const cell = personalCellFor(state.personalLayout, map, { x: tip.x, y: tip.y, finger, hand: role });
         if (cell) hot.add(cell.colId);
       }
     }
@@ -727,7 +728,8 @@ function sheetView() {
   let template = [];
   if (state.wizard?.template?.length) {
     const layout = { keys: Object.fromEntries(state.wizard.template.map((t) => [t.id, t])) };
-    template = personalCells(layout).map((cell) => ({
+    const split = personalCellsBySide(layout);
+    template = [...split.L, ...split.R].map((cell) => ({
       ...cell,
       corners: cell.points.map((p) => applyHomography(map, p)),
       center: applyHomography(map, { x: cell.x, y: cell.y }),

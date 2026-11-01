@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { voronoiCells, personalBounds, personalKeyAt, personalCellFor, captureKey } from '../app/engine/personal.js';
+import { voronoiCells, personalBounds, personalKeyAt, personalCellFor, personalCellsBySide, captureKey } from '../app/engine/personal.js';
 import { homographyFromQuad, SHEET } from '../app/engine/sheet.js';
 
 test('personal: ячейки Вороного не накладываются, центры совпадают', () => {
@@ -50,4 +50,26 @@ test('personal: обучение по сетке и маппинг тапа че
   const cell = personalCellFor(layout, map, { x: cx, y: cy, finger: 'index' });
   assert.ok(cell, 'клавиша найдена');
   assert.equal(cell.key, 'а');
+});
+
+test('personal: левая и правая клавиатуры раздельны, тап ограничен своей рукой', () => {
+  const layout = {
+    version: 1,
+    keys: {
+      'L:index:0:1': { x: 90, y: 90, side: 'L', key: 'а', finger: 'index' },
+      'L:middle:0:1': { x: 120, y: 90, side: 'L', key: 'в', finger: 'middle' },
+      'R:index:0:1': { x: 200, y: 90, side: 'R', key: 'о', finger: 'index' },
+      'R:middle:0:1': { x: 230, y: 90, side: 'R', key: 'л', finger: 'middle' },
+    },
+  };
+  const split = personalCellsBySide(layout);
+  assert.equal(split.L.length, 2);
+  assert.equal(split.R.length, 2);
+  for (const cell of split.L) {
+    assert.ok(cell.points.every((p) => p.x < 160), 'левые ячейки не заходят вправо');
+  }
+  for (const cell of split.R) {
+    assert.ok(cell.points.every((p) => p.x > 160), 'правые ячейки не заходят влево');
+  }
+  assert.ok(split.L.every((c) => c.side === 'L') && split.R.every((c) => c.side === 'R'));
 });

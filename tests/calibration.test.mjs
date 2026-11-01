@@ -281,3 +281,28 @@ test('калибровка по сетке: ждём неподвижные ру
   assert.ok(wiz.learned[target.ids[0]].spreadMm >= 0);
   wiz.cancel();
 });
+
+test('калибровка по сетке: нажатие чужой рукой не записывается', () => {
+  const kb = new SplitKeyboard();
+  const tap = new TapDetector();
+  const wiz = new CalibrationWizard(kb, tap, {
+    skipHome: true,
+    capture: true,
+    sheetMode: true,
+    captureRepsHome: 1,
+    captureReps: 1,
+    positionOf: (event) => ({ x: event.mmX, y: event.mmY }),
+  });
+  wiz.start(0);
+  const target = wiz.target;
+  assert.equal(target.side, 'L');
+  const res = wiz.update(
+    {},
+    [{ x: 0.5, y: 0.5, hand: 'Right', finger: target.finger, t: 100, mmX: 100, mmY: 100 }],
+    100,
+  );
+  assert.equal(wiz.idx, 0, 'чужая рука не продвигает калибровку');
+  assert.match(res.message || '', /не та рука/);
+  assert.equal(wiz.diagnostics.at(-1).status, 'wrong');
+  wiz.cancel();
+});

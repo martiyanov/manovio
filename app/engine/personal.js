@@ -13,6 +13,8 @@
 
 import { invertHomography, applyHomography, SHEET } from './sheet.js';
 
+const SIDES = ['L', 'R'];
+
 /** Обрезка многоугольника полуплоскостью: ближе к p, чем к q. */
 function clipHalfPlane(poly, p, q) {
   const nx = 2 * (q.x - p.x);
@@ -77,8 +79,8 @@ export function personalKeys(layout) {
 }
 
 /** Ближайшая выученная клавиша по координатам листа (мм). */
-export function personalKeyAt(layout, mm, maxDistanceMm = 32) {
-  const keys = personalKeys(layout);
+export function personalKeyAt(layout, mm, maxDistanceMm = 32, side = null) {
+  const keys = personalKeys(layout).filter((k) => !side || !k.side || k.side === side);
   let best = null;
   let bestD = Infinity;
   for (const k of keys) {
@@ -97,7 +99,8 @@ export function personalCellFor(layout, map, event, maxDistanceMm = 32) {
   if (!inv) return null;
   const mm = applyHomography(inv, { x: event.x, y: event.y });
   if (mm.x < -30 || mm.x > SHEET.widthMm + 30 || mm.y < -30 || mm.y > SHEET.heightMm + 30) return null;
-  const key = personalKeyAt(layout, mm, maxDistanceMm);
+  const side = event.hand === 'Left' ? 'L' : event.hand === 'Right' ? 'R' : null;
+  const key = personalKeyAt(layout, mm, maxDistanceMm, side);
   if (!key) return null;
   return {
     token: key.token,
@@ -116,6 +119,44 @@ export function personalCells(layout) {
   const keys = personalKeys(layout);
   if (!keys.length) return [];
   return voronoiCells(keys, personalBounds(keys));
+}
+
+/**
+ * Две независимые клавиатуры: ячейки строятся отдельно для левой и правой
+ * руки и обрезаются по своей половине листа, поэтому «общего прямоугольника»
+ * через весь стол нет. Между половинами оставляем зазор.
+ */
+export function personalCellsBySide(layout, padMm = 24, gapMm = 6) {
+  const keys = personalKeys(layout);
+  const groups = {
+    L: keys.filter((k) => k.side === 'L'),
+    R: keys.filter((k) => k.side === 'R'),
+  };
+  const other = keys.filter((k) => k.side !== 'L' && k.side !== 'R');
+  const out = { L: [], R: [] };
+  if (!groups.L.length && !groups.R.length) {
+    return { L: voronoiCells(other, personalBounds(other, padMm)), R: [] };
+  }
+  const meanX = (arr) => arr.reduce((sum, k) => sum + k.x, 0) / arr.length;
+  const split = groups.L.length && groups.R.length
+    ? (meanX(groups.L) + meanX(groups.R)) / 2
+    : null;
+  for (const side of SIDES) {
+    const pts = groups[side];
+    if (!pts.length) continue;
+    const bounds = personalBounds(pts, padMm);
+    if (split != null) {
+      if (side === 'L') bounds.x1 = Math.min(bounds.x1, split - gapMm / 2);
+      else bounds.x0 = Math.max(bounds.x0, split + gapMm / 2);
+    }
+    if (bounds.x1 <= bounds.x0 || bounds.y1 <= bounds.y0) continue;
+    out[side] = voronoiCells(pts, bounds);
+  }
+  // точки без стороны (старые профили) добавляем в общую группу
+  if (other.length) {
+    out.L.push(...voronoiCells(other, personalBounds(other, padMm)));
+  }
+  return out;
 }
 
 /**

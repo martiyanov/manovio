@@ -61,7 +61,7 @@ function drawSheet(ctx, s, w, h, k) {
       ctx.closePath();
       ctx.setLineDash([3 * k, 4 * k]);
       ctx.lineWidth = 1 * k;
-      ctx.strokeStyle = 'rgba(34, 211, 238, 0.28)';
+      ctx.strokeStyle = cell.side === 'R' ? 'rgba(251, 146, 60, 0.32)' : 'rgba(34, 211, 238, 0.28)';
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.fillStyle = 'rgba(148, 163, 184, 0.55)';
@@ -106,10 +106,14 @@ function drawSheet(ctx, s, w, h, k) {
     ctx.closePath();
     const targeted = wizIds.has(key.id);
     const active = hot.has(key.id) || targeted;
-    ctx.fillStyle = targeted ? 'rgba(250, 204, 21, 0.42)' : active ? 'rgba(34, 211, 238, 0.32)' : 'rgba(13, 23, 38, 0.55)';
+    const right = key.side === 'R';
+    const baseFill = right ? 'rgba(251, 146, 60, 0.16)' : 'rgba(34, 211, 238, 0.16)';
+    const baseStroke = right ? 'rgba(251, 146, 60, 0.55)' : 'rgba(34, 211, 238, 0.45)';
+    const hotFill = right ? 'rgba(251, 146, 60, 0.34)' : 'rgba(34, 211, 238, 0.32)';
+    ctx.fillStyle = targeted ? 'rgba(250, 204, 21, 0.42)' : active ? hotFill : baseFill;
     ctx.fill();
     ctx.lineWidth = (targeted ? 3.6 : active ? 2.4 : 1.1) * k;
-    ctx.strokeStyle = targeted ? '#fbbf24' : active ? COLORS.accent : 'rgba(148, 163, 184, 0.45)';
+    ctx.strokeStyle = targeted ? '#fbbf24' : active ? (right ? '#fb923c' : COLORS.accent) : baseStroke;
     ctx.stroke();
     const cx = key.center.x * w;
     const cy = key.center.y * h;
