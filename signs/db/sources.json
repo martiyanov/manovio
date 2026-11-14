@@ -25,7 +25,10 @@
       "license": "CC BY-SA 4.0 (variant)",
       "repo": "https://github.com/hukenovs/slovo",
       "paper": "https://arxiv.org/abs/2305.14527",
-      "download": "https://rndml-team-cv.obs.ru-moscow-1.hc.sbercloud.ru/datasets/slovo/slovo.zip"
+      "download": "https://rndml-team-cv.obs.ru-moscow-1.hc.sbercloud.ru/datasets/slovo/slovo.zip",
+      "annotations": "slovo-annotations.csv",
+      "splits": "slovo-splits.json",
+      "note": "annotations.csv извлечён из slovo.zip HTTP-range; 20 400 строк, 1 000 классов + no_event, 194 подписывающих"
     },
     {
       "name": "Znaki",

@@ -574,3 +574,19 @@ Web (vendored, offline): вход `[1,8,3,224,224]`, выход `[1,34]`. В и�
 | `node tools/signs-smoke.mjs` | OK: модель `[1,34]`, 33 буквы, камера, DTW, база |
 | `node tools/smoke.mjs` | **26/26** |
 | `node tools/qa-probe.mjs` | **22/22** |
+
+
+---
+
+## Пост-QA v22: Slovo annotations и split (14.11.2026)
+
+Из `slovo.zip` (16 ГБ) по HTTP Range извлечён `annotations.csv` без скачивания всего
+архива: 20 400 строк, 1 001 класс (1 000 жестов + no_event), 194 подписывающих;
+официальный split 15 300 train / 5 100 test. Добавлены `signs/db/slovo-annotations.csv`
+и `signs/db/slovo-splits.json`, тест целостности.
+
+| Команда | Результат |
+|---|---|
+| `npm test` | **79/79** |
+| `node tools/smoke.mjs` | **26/26** |
+| `node tools/qa-probe.mjs` | **22/22** |

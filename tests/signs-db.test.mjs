@@ -39,3 +39,17 @@ test('база жестов Slovo: 1000 классов, источники и м
   assert.ok(existsSync(`${db}/licenses/bukva-license.pdf`));
   assert.ok(existsSync(`${db}/licenses/slovo-license.pdf`));
 });
+
+test('Slovo: аннотации и официальный split на месте', () => {
+  const text = readFileSync(`${db}/slovo-annotations.csv`, 'utf8');
+  const lines = text.trim().split('\n');
+  assert.equal(lines.length, 20401, '20 400 клипов + заголовок');
+  assert.ok(lines[0].includes('attachment_id'));
+  const summary = readJson('slovo-splits.json');
+  assert.equal(summary.rows, 20400);
+  assert.equal(summary.classes, 1001);
+  assert.equal(summary.signClasses, 1000);
+  assert.equal(summary.trainRows, 15300);
+  assert.equal(summary.testRows, 5100);
+  assert.equal(summary.signers, 194);
+});

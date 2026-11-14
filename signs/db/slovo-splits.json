@@ -1,0 +1,14 @@
+{
+  "dataset": "Slovo",
+  "language": "RSL",
+  "rows": 20400,
+  "classes": 1001,
+  "signClasses": 1000,
+  "noEventRows": 400,
+  "trainRows": 15300,
+  "testRows": 5100,
+  "signers": 194,
+  "source": "https://github.com/hukenovs/slovo",
+  "license": "CC BY-SA 4.0 (variant)",
+  "note": "annotations.csv из slovo.zip, получен HTTP-range без скачивания 16 ГБ; видео не включены"
+}

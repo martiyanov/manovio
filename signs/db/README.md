@@ -9,6 +9,8 @@
 | `dactyl.json` | 33 буквы дактиля РЖЯ + класс `no_event`; порядок классов ровно как в модели Bukva |
 | `rsl-signs.json` | **1000 классов Slovo**: 33 буквы дактиля + 967 изолированных жестов |
 | `sources.json` | датасеты, размеры, лицензии, ссылки, SHA-256 модели |
+| `slovo-splits.json` | сводка официального split Slovo: 15 300 train / 5 100 test, 194 подписывающих |
+| `slovo-annotations.csv` | 20 400 размеченных клипов Slovo (attachment_id, text, user_id, train/test) |
 | `models/bukva-mobilenetv2-tsm.onnx` | предобученная MobileNetV2_TSM для дактиля, top-1 **83.6%**, 9.1 МБ |
 | `licenses/` | PDF-лицензии Bukva и Slovo |
 
@@ -25,7 +27,7 @@
 - **Bukva** (дактив): 3 757 видео, 33 буквы, 155 подписывающих, ~4 ч, 27 ГБ,
   CC BY-SA 4.0 (variant), [GitHub](https://github.com/ai-forever/bukva).
 - **Slovo** (33 буквы + 967 жестов): 20 400 видео, 1 000 классов, 194 подписывающих,
-  ~16 ГБ + 1.2 ГБ landmarks, CC BY-SA 4.0 (variant),
+  ~16 ГБ + 1.2 ГБ landmarks; аннотации и split уже в `signs/db`; CC BY-SA 4.0 (variant),
   [GitHub](https://github.com/hukenovs/slovo).
 - **Znaki** (непрерывный дактиль): 37 252 образца, 68 подписывающих, 35.4 ч,
   CC BY-NC-SA 4.0; в репозиторий не включён, только метаданные.
