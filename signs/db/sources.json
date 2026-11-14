@@ -1,0 +1,57 @@
+{
+  "generatedAt": "2026-11-14",
+  "datasets": [
+    {
+      "name": "Bukva",
+      "language": "RSL",
+      "type": "dactyl",
+      "samples": 3757,
+      "classes": 33,
+      "signers": 155,
+      "sizeGB": 27,
+      "license": "CC BY-SA 4.0 (variant)",
+      "repo": "https://github.com/ai-forever/bukva",
+      "paper": "https://aclanthology.org/2026.wslp-1.15/",
+      "download": "https://rndml-team-cv.obs.ru-moscow-1.hc.sbercloud.ru/datasets/bukva/bukva.zip"
+    },
+    {
+      "name": "Slovo",
+      "language": "RSL",
+      "type": "isolated signs",
+      "samples": 20400,
+      "classes": 1000,
+      "signers": 194,
+      "sizeGB": 16,
+      "license": "CC BY-SA 4.0 (variant)",
+      "repo": "https://github.com/hukenovs/slovo",
+      "paper": "https://arxiv.org/abs/2305.14527",
+      "download": "https://rndml-team-cv.obs.ru-moscow-1.hc.sbercloud.ru/datasets/slovo/slovo.zip"
+    },
+    {
+      "name": "Znaki",
+      "language": "RSL",
+      "type": "continuous fingerspelling",
+      "samples": 37252,
+      "signers": 68,
+      "hours": 35.4,
+      "license": "CC BY-NC-SA 4.0",
+      "paper": "https://arxiv.org/html/2611.03136v1",
+      "note": "не включён в репозиторий; только метаданные"
+    }
+  ],
+  "models": [
+    {
+      "name": "MobileNetV2_TSM (Bukva)",
+      "path": "models/bukva-mobilenetv2-tsm.onnx",
+      "sizeBytes": 9082357,
+      "sha256": "c8bff60a5da17f63d45a4d0fa348b402938d2fb5db8c672cf8b7ca04ec0c3dba",
+      "top1": 0.836,
+      "license": "CC BY-SA 4.0 (variant)"
+    }
+  ],
+  "licenses": [
+    "licenses/bukva-license.pdf",
+    "licenses/slovo-license.pdf"
+  ],
+  "note": "Видео датасетов не включены в репозиторий: скачивайте по ссылкам и соблюдайте лицензии/согласие. Модель включена с атрибуцией."
+}

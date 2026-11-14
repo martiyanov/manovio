@@ -37,9 +37,10 @@ const result = await page.evaluate(() => {
     camera: window.__signs.camera,
     label: res.label,
     samples: window.__signs.dataset.samples.length,
+    dbInfo: document.querySelector('#db-info')?.textContent || '',
   };
 });
 console.log(result);
 console.log('errors:', errors.length ? errors.slice(0, 5) : 'нет');
 await browser.close();
-if (result.letters !== 33 || !result.camera || result.label !== 'Б' || errors.length) process.exitCode = 1;
+if (result.letters !== 33 || !result.camera || result.label !== 'Б' || !result.dbInfo.includes('Bukva') || !result.dbInfo.includes('Slovo') || errors.length) process.exitCode = 1;

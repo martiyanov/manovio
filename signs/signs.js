@@ -428,8 +428,28 @@ async function frameLoop(now) {
   }
 }
 
+async function loadDbInfo() {
+  try {
+    const [sources, dactyl, signs] = await Promise.all([
+      fetch('/signs/db/sources.json').then((r) => r.json()),
+      fetch('/signs/db/dactyl.json').then((r) => r.json()),
+      fetch('/signs/db/rsl-signs.json').then((r) => r.json()),
+    ]);
+    const model = dactyl.model;
+    $('db-info').innerHTML =
+      `База: <b>${dactyl.letters.length}</b> буквы дактиля (Bukva) · ` +
+      `<b>${signs.count}</b> классов Slovo (${signs.dactylCount} буквы + ${signs.signCount} жестов) · ` +
+      `модель Bukva: <b>${(model.top1 * 100).toFixed(1)}%</b> top-1, ${(model.sizeBytes ? (model.sizeBytes / 1048576).toFixed(1) : '9.1')} МБ ONNX` +
+      `<br><span class="muted">лицензии: ${sources.datasets.map((d) => d.name + ' ' + d.license).join(' · ')}</span>`;
+  } catch (err) {
+    console.warn('[dactyl] db info', err);
+    $('db-info').textContent = 'Локальная база: signs/db (не загрузилась)';
+  }
+}
+
 async function boot() {
   renderLetters();
+  loadDbInfo();
   updateTrainingUI();
   bindUi();
   setTab('train');

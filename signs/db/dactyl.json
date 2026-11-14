@@ -1,0 +1,339 @@
+{
+  "id": "bukva-rsl-dactyl",
+  "language": "RSL",
+  "type": "dactyl",
+  "description": "Русский дактиль (33 буквы) по датасету Bukva; класс 0 — no_event.",
+  "classes": [
+    {
+      "id": 0,
+      "label": "no_event"
+    },
+    {
+      "id": 1,
+      "label": "Ё"
+    },
+    {
+      "id": 2,
+      "label": "А"
+    },
+    {
+      "id": 3,
+      "label": "Б"
+    },
+    {
+      "id": 4,
+      "label": "В"
+    },
+    {
+      "id": 5,
+      "label": "Г"
+    },
+    {
+      "id": 6,
+      "label": "Д"
+    },
+    {
+      "id": 7,
+      "label": "Е"
+    },
+    {
+      "id": 8,
+      "label": "Ж"
+    },
+    {
+      "id": 9,
+      "label": "З"
+    },
+    {
+      "id": 10,
+      "label": "И"
+    },
+    {
+      "id": 11,
+      "label": "Й"
+    },
+    {
+      "id": 12,
+      "label": "К"
+    },
+    {
+      "id": 13,
+      "label": "Л"
+    },
+    {
+      "id": 14,
+      "label": "М"
+    },
+    {
+      "id": 15,
+      "label": "Н"
+    },
+    {
+      "id": 16,
+      "label": "О"
+    },
+    {
+      "id": 17,
+      "label": "П"
+    },
+    {
+      "id": 18,
+      "label": "Р"
+    },
+    {
+      "id": 19,
+      "label": "С"
+    },
+    {
+      "id": 20,
+      "label": "Т"
+    },
+    {
+      "id": 21,
+      "label": "У"
+    },
+    {
+      "id": 22,
+      "label": "Ф"
+    },
+    {
+      "id": 23,
+      "label": "Х"
+    },
+    {
+      "id": 24,
+      "label": "Ц"
+    },
+    {
+      "id": 25,
+      "label": "Ч"
+    },
+    {
+      "id": 26,
+      "label": "Ш"
+    },
+    {
+      "id": 27,
+      "label": "Щ"
+    },
+    {
+      "id": 28,
+      "label": "Ъ"
+    },
+    {
+      "id": 29,
+      "label": "Ы"
+    },
+    {
+      "id": 30,
+      "label": "Ь"
+    },
+    {
+      "id": 31,
+      "label": "Э"
+    },
+    {
+      "id": 32,
+      "label": "Ю"
+    },
+    {
+      "id": 33,
+      "label": "Я"
+    }
+  ],
+  "letters": [
+    "А",
+    "Б",
+    "В",
+    "Г",
+    "Д",
+    "Е",
+    "Ё",
+    "Ж",
+    "З",
+    "И",
+    "Й",
+    "К",
+    "Л",
+    "М",
+    "Н",
+    "О",
+    "П",
+    "Р",
+    "С",
+    "Т",
+    "У",
+    "Ф",
+    "Х",
+    "Ц",
+    "Ч",
+    "Ш",
+    "Щ",
+    "Ъ",
+    "Ы",
+    "Ь",
+    "Э",
+    "Ю",
+    "Я"
+  ],
+  "model": {
+    "name": "MobileNetV2_TSM",
+    "path": "models/bukva-mobilenetv2-tsm.onnx",
+    "sha256": "c8bff60a5da17f63d45a4d0fa348b402938d2fb5db8c672cf8b7ca04ec0c3dba",
+    "task": "isolated dactyl classification",
+    "input": "8 RGB frames, 224x224, RGB, mean=[123.675,116.28,103.53], std=[58.395,57.12,57.375]",
+    "frameInterval": 2,
+    "top1": 0.836,
+    "source": "https://github.com/ai-forever/bukva"
+  },
+  "dataset": {
+    "name": "Bukva",
+    "samples": 3757,
+    "classes": 33,
+    "signers": 155,
+    "durationHours": 4,
+    "license": "CC BY-SA 4.0 (variant)",
+    "download": "https://rndml-team-cv.obs.ru-moscow-1.hc.sbercloud.ru/datasets/bukva/bukva.zip",
+    "sizeGB": 27
+  },
+  "license": "CC BY-SA 4.0 (variant)",
+  "attribution": "Bukva: Russian Sign Language Alphabet, Kvanchiani et al., 2024/2026. https://github.com/ai-forever/bukva",
+  "modelClassOrder": [
+    {
+      "id": 0,
+      "label": "no_event"
+    },
+    {
+      "id": 1,
+      "label": "Ё"
+    },
+    {
+      "id": 2,
+      "label": "А"
+    },
+    {
+      "id": 3,
+      "label": "Б"
+    },
+    {
+      "id": 4,
+      "label": "В"
+    },
+    {
+      "id": 5,
+      "label": "Г"
+    },
+    {
+      "id": 6,
+      "label": "Д"
+    },
+    {
+      "id": 7,
+      "label": "Е"
+    },
+    {
+      "id": 8,
+      "label": "Ж"
+    },
+    {
+      "id": 9,
+      "label": "З"
+    },
+    {
+      "id": 10,
+      "label": "И"
+    },
+    {
+      "id": 11,
+      "label": "Й"
+    },
+    {
+      "id": 12,
+      "label": "К"
+    },
+    {
+      "id": 13,
+      "label": "Л"
+    },
+    {
+      "id": 14,
+      "label": "М"
+    },
+    {
+      "id": 15,
+      "label": "Н"
+    },
+    {
+      "id": 16,
+      "label": "О"
+    },
+    {
+      "id": 17,
+      "label": "П"
+    },
+    {
+      "id": 18,
+      "label": "Р"
+    },
+    {
+      "id": 19,
+      "label": "С"
+    },
+    {
+      "id": 20,
+      "label": "Т"
+    },
+    {
+      "id": 21,
+      "label": "У"
+    },
+    {
+      "id": 22,
+      "label": "Ф"
+    },
+    {
+      "id": 23,
+      "label": "Х"
+    },
+    {
+      "id": 24,
+      "label": "Ц"
+    },
+    {
+      "id": 25,
+      "label": "Ч"
+    },
+    {
+      "id": 26,
+      "label": "Ш"
+    },
+    {
+      "id": 27,
+      "label": "Щ"
+    },
+    {
+      "id": 28,
+      "label": "Ъ"
+    },
+    {
+      "id": 29,
+      "label": "Ы"
+    },
+    {
+      "id": 30,
+      "label": "Ь"
+    },
+    {
+      "id": 31,
+      "label": "Э"
+    },
+    {
+      "id": 32,
+      "label": "Ю"
+    },
+    {
+      "id": 33,
+      "label": "Я"
+    }
+  ]
+}
