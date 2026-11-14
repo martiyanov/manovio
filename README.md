@@ -10,7 +10,7 @@ MVP v0.3: **основной QWERTY-режим** (раздельная клав�
 мышь; аккорды и сетка остались профилями. Запись данных, демо без камеры, тесты и
 документация. Работает на macOS/Windows/Linux в Chrome/Safari/Edge.
 
-**Статус проверки:** 71/71 юнит/QA-тест, 26/26 дымовых проверок в headless Chrome,
+**Статус проверки:** 75/75 юнит/QA-тестов, 26/26 дымовых проверок в headless Chrome,
 22/22 независимых QA-проверок на реальной фотографии руки и живом MediaPipe.
 Отчёт: [docs/qa-report.md](docs/qa-report.md).
 
@@ -173,6 +173,10 @@ pyautogui). Один раз:
 Подробности, диагностика и ограничения —
 [docs/calibration-sheets.md](docs/calibration-sheets.md).
 
+### Дактиль РЖЯ — MVP
+
+Отдельная страница **[/signs/](http://127.0.0.1:8765/signs/)** (ссылка «дактиль» есть и в Bookie): обучение буквам РЖЯ по вашим образцам, DTW-распознавание и текст. Как пользоваться и ограничения — [docs/dactyl.md](docs/dactyl.md). Это **user-dependent тренажёр**, не полноценный переводчик РЖЯ.
+
 ### Перевод РЖЯ: план
 
 Отдельный план и ограничения: [docs/rsl-translator-plan.md](docs/rsl-translator-plan.md). Коротко: дактиль и словарь изолированных жестов — реалистичный MVP на открытых данных; непрерывный перевод РЖЯ — исследовательский проект, требующий параллельного корпуса и носителей языка.
@@ -245,7 +249,7 @@ npm run analyze -- --latest --watch  # следить за новыми отчё
   текущее «печатается…», всплывающие нажатия, FPS, статусы камеры/модели/мыши.
 - **Запись данных** (JSONL с landmark-кадрами) — для будущего обучения/подстройки и replay реальной печати.
 - **Демо без камеры** — синтетические руки проходят через весь пайплайн.
-- **Тесты**: 71 тест в Node (движок, QWERTY, калибровка, лист/гомография, личная раскладка, ориентация, мышь, виртуальные руки, replay, 12 независимых QA)
+- **Тесты**: 75 тестов в Node (движок, QWERTY, калибровка, лист/гомография, личная раскладка, ориентация, мышь, виртуальные руки, replay, 12 независимых QA)
   + дымовой тест в headless Chrome (26 проверок) + независимая QA-проба (22 проверки,
   включая реальное фото руки).
 - **Исследование**: [docs/research.md](docs/research.md) — 32 источника по gesture-клавиатурам.
@@ -293,7 +297,7 @@ npm run analyze -- --latest --watch  # следить за новыми отчё
 
 ```bash
 npm install             # puppeteer-core для headless-теста (один раз)
-npm test                # 71 тест (Node, без камеры)
+npm test                # 75 тестов (Node, без камеры)
 ./run.sh &              # локальный сервер (для браузерных проверок)
 node tools/smoke.mjs    # 26 проверок в headless Chrome: модель, фото, демо, QWERTY, камера, вид, мышь, звук, лист
 node tools/qa-probe.mjs # 22 независимые QA-проверки (по желанию)
@@ -313,7 +317,10 @@ node tools/qa-probe.mjs # 22 независимые QA-проверки (по ж
 - `tests/replay.test.mjs` — replay записи с landmark-кадрами: JSONL → движок → текст.
 - `tests/tap-fallback.test.mjs` — мягкие тапы, отсутствие дублей и ложных
   срабатываний при переносе/повороте кисти.
+- `tests/signs.test.mjs` — дактиль: нормализация, DTW, классификация, датасет.
 - `tools/latency-probe.mjs` — замер MediaPipe и задержки тап-детектора.
+- `tools/signs-smoke.mjs` — headless-проверка страницы дактиля и классификатора.
+- `signs/` — страница «Дактиль РЖЯ» отдельным приложением.
 - `tests/sheet.test.mjs` — печатный лист: гомография, обратная проекция, метрики,
   автопоиск 4 маркеров на синтетическом кадре.
 - `tests/personal.test.mjs` — личная раскладка: ячейки Вороного, запись точек,
@@ -355,7 +362,8 @@ tabletype/
 ├── docs/                    # design, research, qwerty-mode, calibration-sheets, qa-report; print/ лист
 ├── tests/                   # engine, qwerty, calibration, mouse, qa-extra
 ├── scripts/                 # mouse_server.py + mouse-server.sh (сервер мыши)
-├── tools/                   # smoke, qa-probe, replay, gen-sheet (PDF листа), cheatsheet
+├── signs/                   # дактиль РЖЯ: страница, DTW-движок, CSS
+├── tools/                   # smoke, qa-probe, replay, gen-sheet, signs-smoke, cheatsheet
 ├── run.sh
 └── package.json
 ```

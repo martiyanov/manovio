@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Дактиль РЖЯ — Bookie</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="signs.css" />
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>Дактиль РЖЯ</h1>
+      <p class="sub">Русский жестовый алфавит: покажите букву — получите текст. Это обучаемый MVP под вашу руку.</p>
+    </div>
+    <div class="top-right">
+      <span class="status" id="status">загрузка…</span>
+      <a class="link" href="/app/">← Bookie</a>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="stage-col">
+      <div class="stage" id="stage">
+        <video id="video" playsinline muted autoplay></video>
+        <canvas id="overlay"></canvas>
+        <div class="countdown" id="countdown" hidden></div>
+        <div class="hint" id="hint">Разрешите камеру и покажите руку</div>
+      </div>
+      <div class="camera-row">
+        <button class="btn" id="btn-camera">включить камеру</button>
+        <span class="muted" id="cam-info">камера не запущена</span>
+      </div>
+    </section>
+
+    <section class="panel">
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="train">Обучение</button>
+        <button class="tab" data-tab="recognize">Распознавание</button>
+        <button class="tab" data-tab="dataset">Датасет</button>
+      </div>
+
+      <section id="tab-train" class="tab-panel">
+        <p class="muted">Выберите букву и запишите 3–5 образцов. Для статичных букв держите руку ~1,2 с; для динамичных — покажите движение.</p>
+        <div class="letters" id="letter-grid"></div>
+        <div class="selected">
+          Буква <b id="selected-letter">А</b> · образцов: <b id="sample-count">0</b>
+        </div>
+        <div class="row">
+          <button class="btn accent" id="btn-record">● Записать образец</button>
+          <button class="btn" id="btn-delete">Удалить последний</button>
+        </div>
+        <p class="hint-small" id="train-hint">Совет: некоторые буквы РЖЯ динамические — записывайте всё движение, а не только конечную позу.</p>
+      </section>
+
+      <section id="tab-recognize" class="tab-panel" hidden>
+        <div class="recognized" id="recognized">—</div>
+        <div class="confidence"><span id="confidence-bar"></span></div>
+        <div class="muted" id="candidates">кандидаты появятся здесь</div>
+        <textarea id="text" class="text" rows="4" placeholder="Здесь появится текст…"></textarea>
+        <div class="row">
+          <button class="btn" id="btn-commit" disabled>ввести распознанную</button>
+          <button class="btn" id="btn-space">пробел</button>
+          <button class="btn" id="btn-backspace">⌫</button>
+          <button class="btn" id="btn-clear">очистить</button>
+          <button class="btn accent" id="btn-toggle-rec">пауза распознавания</button>
+        </div>
+        <p class="hint-small">Держите букву, пока она не стабилизируется. Для динамичных букв показывайте движение в окне ~1 с.</p>
+      </section>
+
+      <section id="tab-dataset" class="tab-panel" hidden>
+        <div class="stats" id="dataset-stats">—</div>
+        <div class="row">
+          <button class="btn" id="btn-export">⬇ Экспорт JSON</button>
+          <label class="btn file-btn">⬆ Импорт<input type="file" id="import-file" accept="application/json" hidden /></label>
+          <button class="btn danger" id="btn-clear-dataset">Очистить всё</button>
+        </div>
+        <p class="hint-small">Датасет хранится локально в браузере. Экспортируйте его, чтобы не потерять и потом дообучить модель на Bukva/Slovo.</p>
+      </section>
+    </section>
+  </main>
+
+  <script type="module" src="signs.js"></script>
+</body>
+</html>
