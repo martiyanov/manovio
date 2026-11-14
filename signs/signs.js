@@ -6,6 +6,7 @@
 import { FilesetResolver, HandLandmarker } from '/app/vendor/mediapipe/vision_bundle.mjs';
 import {
   DACTYL_LETTERS,
+  NO_SIGN,
   FEATURE_SIZE,
   normalizeLandmarks,
   classify,
@@ -51,6 +52,7 @@ const state = {
   lastCommitted: null,
   blockedUntil: 0,
   recording: null,
+  importing: false,
   recognizing: true,
   lastSeenAt: 0,
   missingFrames: 0,
@@ -120,6 +122,7 @@ function updateTrainingUI() {
   const counts = datasetCounts();
   $('selected-letter').textContent = state.selected;
   $('sample-count').textContent = counts[state.selected] || 0;
+  $('no-sign-count').textContent = counts[NO_SIGN] || 0;
   $('btn-delete').disabled = !(state.dataset.samples || []).some((s) => s.label === state.selected);
   renderDatasetStats();
 }
@@ -127,9 +130,10 @@ function updateTrainingUI() {
 function renderDatasetStats() {
   const stats = datasetStats(state.dataset);
   const nonEmpty = Object.entries(stats.counts).filter(([, n]) => n > 0);
+  const letterCount = nonEmpty.filter(([l]) => l !== NO_SIGN).length;
   $('dataset-stats').innerHTML = nonEmpty.length
-    ? `Всего образцов: <b>${stats.total}</b><br>Букв с образцами: <b>${nonEmpty.length}</b> / ${DACTYL_LETTERS.length}<br>` +
-      nonEmpty.map(([l, n]) => `${l}: ${n}`).join(' · ')
+    ? `Всего образцов: <b>${stats.total}</b> · букв: <b>${letterCount}</b> / ${DACTYL_LETTERS.length} · «нет жеста»: <b>${stats.counts[NO_SIGN] || 0}</b><br>` +
+      nonEmpty.map(([l, n]) => `${l === NO_SIGN ? 'нет жеста' : l}: ${n}`).join(' · ')
     : 'Датасет пуст. Запишите образцы во вкладке «Обучение».';
   $('btn-export').disabled = stats.total === 0;
   $('btn-clear-dataset').disabled = stats.total === 0;
@@ -231,6 +235,14 @@ function handleResult(result, now) {
 
   if (state.recording?.phase === 'capture' && features) {
     state.recording.frames.push(features);
+    const wrist = landmarks[0];
+    const mcp = landmarks[9];
+    const scale = Math.hypot(mcp.x - wrist.x, mcp.y - wrist.y);
+    state.recording.quality.push({
+      scale,
+      cx: (wrist.x + mcp.x) / 2,
+      cy: (wrist.y + mcp.y) / 2,
+    });
     if (now - state.recording.startedAt >= RECORD_MS) finishRecording();
     return;
   }
@@ -248,16 +260,16 @@ function handleResult(result, now) {
   else { state.stableLabel = res.label; state.stableCount = 1; }
   if (state.lastCommitted && res.label !== state.lastCommitted) state.armed = true;
   if (!state.armed || now < state.blockedUntil) return;
-  if (state.stableCount >= 3 && res.confidence >= 0.18) {
+  if (res.label !== NO_SIGN && state.stableCount >= 3 && res.confidence >= 0.18) {
     commitLetter(res.label, res.confidence);
   }
 }
 
 function renderRecognition(res) {
-  if (!res.label) {
-    recognizedEl.textContent = '—';
+  if (!res.label || res.label === NO_SIGN) {
+    recognizedEl.textContent = res.label === NO_SIGN ? 'нет жеста' : '—';
     $('btn-commit').disabled = true;
-    candidatesEl.textContent = 'пока нет уверенного распознавания';
+    candidatesEl.textContent = res.label === NO_SIGN ? 'распознан класс «нет жеста»' : 'пока нет уверенного распознавания';
     confidenceBar.style.width = '0%';
     return;
   }
@@ -271,6 +283,7 @@ function renderRecognition(res) {
 }
 
 function commitLetter(label) {
+  if (!label || label === NO_SIGN) return;
   const t = performance.now();
   textEl.value += label;
   state.lastCommitted = label;
@@ -282,23 +295,23 @@ function commitLetter(label) {
   hintEl.textContent = `введено: ${label}`;
 }
 
-async function startRecording() {
+async function startRecording(labelArg = null) {
   if (!state.ready || !state.camera) {
     hintEl.textContent = 'Сначала дождитесь камеры и модели';
     return;
   }
   if (state.recording) return;
-  const label = state.selected;
-  const btn = $('btn-record');
-  btn.disabled = true;
-  state.recording = { label, phase: 'countdown', frames: [], startedAt: 0 };
+  const label = labelArg || state.selected;
+  $('btn-record').disabled = true;
+  $('btn-record-none').disabled = true;
+  state.recording = { label, phase: 'countdown', frames: [], quality: [], startedAt: 0 };
   countdownEl.hidden = false;
   for (let n = 3; n >= 1; n--) {
     countdownEl.textContent = n;
     await sleep(650);
   }
   countdownEl.hidden = true;
-  hintEl.textContent = 'показывайте букву…';
+  hintEl.textContent = label === NO_SIGN ? 'показывайте «нет жеста»…' : 'показывайте букву…';
   state.recording.phase = 'capture';
   state.recording.startedAt = performance.now();
   state.recording.frames = [];
@@ -311,9 +324,27 @@ function finishRecording() {
   if (!rec) return;
   state.recording = null;
   $('btn-record').disabled = false;
+  $('btn-record-none').disabled = false;
   const frames = rec.frames.filter(Boolean);
+  const labelText = rec.label === NO_SIGN ? 'нет жеста' : `«${rec.label}»`;
   if (frames.length < 5) {
-    hintEl.textContent = `«${rec.label}»: рука почти не видна, образец не записан`;
+    hintEl.textContent = `${labelText}: рука почти не видна, образец не записан`;
+    return;
+  }
+  const q = rec.quality || [];
+  const med = (arr) => {
+    const a = [...arr].sort((x, y) => x - y);
+    return a[Math.floor(a.length / 2)] || 0;
+  };
+  const scale = med(q.map((x) => x.scale));
+  const cx = q.reduce((s, x) => s + x.cx, 0) / Math.max(1, q.length);
+  const cy = q.reduce((s, x) => s + x.cy, 0) / Math.max(1, q.length);
+  if (scale < 0.045) {
+    hintEl.textContent = `${labelText}: рука слишком далеко от камеры — поднесите ближе`;
+    return;
+  }
+  if (cx < 0.08 || cx > 0.92 || cy < 0.08 || cy > 0.92) {
+    hintEl.textContent = `${labelText}: рука у края кадра — сдвиньте к центру`;
     return;
   }
   const sample = makeSample(rec.label, frames, { maxFrames: 16 });
@@ -326,7 +357,112 @@ function finishRecording() {
   saveDataset();
   renderLetters();
   updateTrainingUI();
-  hintEl.textContent = `«${rec.label}» записана (${frames.length} кадров). Образцов: ${datasetCounts()[rec.label]}`;
+  const doneWord = rec.label === NO_SIGN ? 'записан' : 'записана';
+  hintEl.textContent = `${labelText} ${doneWord} (${frames.length} кадров, масштаб ${scale.toFixed(2)}). Образцов: ${datasetCounts()[rec.label]}`;
+}
+
+async function waitVideoFrame(video) {
+  if (typeof video.requestVideoFrameCallback === 'function') {
+    await new Promise((resolve) => {
+      const timer = setTimeout(resolve, 120);
+      video.requestVideoFrameCallback(() => {
+        clearTimeout(timer);
+        resolve();
+      });
+    });
+  } else {
+    await sleep(40);
+  }
+}
+
+async function importOneVideo(file, label) {
+  const url = URL.createObjectURL(file);
+  const v = document.createElement('video');
+  v.src = url;
+  v.muted = true;
+  v.playsInline = true;
+  v.preload = 'auto';
+  try {
+    await new Promise((resolve, reject) => {
+      v.onloadedmetadata = resolve;
+      v.onerror = () => reject(new Error('не удалось прочитать видео'));
+    });
+    await v.play();
+    const frames = [];
+    const quality = [];
+    const started = performance.now();
+    const maxMs = Math.min(4000, (v.duration || 3) * 1000);
+    while (!v.ended && performance.now() - started < maxMs) {
+      await waitVideoFrame(v);
+      const result = state.landmarker.detectForVideo(v, performance.now());
+      if (result?.landmarks?.[0]) {
+        const landmarks = result.landmarks[0];
+        const handedness = result.handednesses?.[0]?.[0]?.categoryName || 'Right';
+        const f = normalizeLandmarks(landmarks, handedness);
+        if (f) {
+          frames.push(f);
+          const wrist = landmarks[0];
+          const mcp = landmarks[9];
+          quality.push({
+            scale: Math.hypot(mcp.x - wrist.x, mcp.y - wrist.y),
+            cx: (wrist.x + mcp.x) / 2,
+            cy: (wrist.y + mcp.y) / 2,
+          });
+        }
+      }
+    }
+    v.pause();
+    if (frames.length < 5) throw new Error('рука почти не найдена в видео');
+    const sample = makeSample(label, frames, { maxFrames: 16 });
+    const same = state.dataset.samples.filter((s) => s.label === label);
+    if (same.length >= MAX_SAMPLES_PER_LETTER) {
+      state.dataset.samples.splice(state.dataset.samples.indexOf(same[0]), 1);
+    }
+    state.dataset.samples.push(sample);
+    saveDataset();
+    const scale = quality.length
+      ? [...quality].sort((a, b) => a.scale - b.scale)[Math.floor(quality.length / 2)].scale
+      : 0;
+    return { frames: frames.length, scale };
+  } finally {
+    v.pause();
+    v.removeAttribute('src');
+    v.load();
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function importVideos(files) {
+  if (!state.landmarker) {
+    hintEl.textContent = 'Модель ещё не загрузилась';
+    return;
+  }
+  const label = state.selected;
+  state.importing = true;
+  $('btn-record').disabled = true;
+  $('btn-record-none').disabled = true;
+  let done = 0;
+  let failed = 0;
+  try {
+    for (const file of files) {
+      hintEl.textContent = `импорт видео ${done + failed + 1}/${files.length}: ${file.name}`;
+      try {
+        const r = await importOneVideo(file, label);
+        done += 1;
+        hintEl.textContent = `«${label}»: видео ${done}/${files.length}, кадров ${r.frames}`;
+      } catch (err) {
+        failed += 1;
+        console.warn('[dactyl] import video', file.name, err);
+      }
+    }
+    renderLetters();
+    updateTrainingUI();
+    hintEl.textContent = `импорт «${label}»: добавлено ${done}, не удалось ${failed}`;
+  } finally {
+    state.importing = false;
+    $('btn-record').disabled = false;
+    $('btn-record-none').disabled = false;
+  }
 }
 
 function removeLastSample() {
@@ -372,6 +508,31 @@ function importDataset(file) {
   reader.readAsText(file);
 }
 
+function evaluateDataset() {
+  const samples = state.dataset.samples || [];
+  if (samples.length < 4) {
+    $('eval-result').textContent = 'Для оценки нужно хотя бы 4 образца (лучше по 3–5 на букву).';
+    return;
+  }
+  let ok = 0;
+  const confusion = {};
+  for (let i = 0; i < samples.length; i++) {
+    const target = samples[i];
+    const others = samples.filter((_, j) => j !== i);
+    const res = classify({ samples: others }, target.frames, { maxFrames: 16, maxPerLabel: 6 });
+    if (res.label === target.label) ok += 1;
+    else {
+      const key = `${target.label === NO_SIGN ? 'нет жеста' : target.label}→${res.label === NO_SIGN ? 'нет жеста' : res.label || '—'}`;
+      confusion[key] = (confusion[key] || 0) + 1;
+    }
+  }
+  const acc = (ok / samples.length) * 100;
+  const top = Object.entries(confusion).sort((a, b) => b[1] - a[1]).slice(0, 6);
+  $('eval-result').innerHTML =
+    `LOO-точность базы: <b>${acc.toFixed(1)}%</b> (${ok}/${samples.length}).<br>` +
+    (top.length ? `Частые путаницы: ${top.map(([k, n]) => `${k} ×${n}`).join(' · ')}` : 'Ошибок в LOO нет.');
+}
+
 function setTab(name) {
   for (const tab of document.querySelectorAll('.tab')) tab.classList.toggle('active', tab.dataset.tab === name);
   for (const panel of document.querySelectorAll('.tab-panel')) panel.hidden = panel.id !== `tab-${name}`;
@@ -379,7 +540,13 @@ function setTab(name) {
 
 function bindUi() {
   $('btn-camera').addEventListener('click', initCamera);
-  $('btn-record').addEventListener('click', startRecording);
+  $('btn-record').addEventListener('click', () => startRecording());
+  $('import-videos').addEventListener('change', (e) => {
+    const files = [...(e.target.files || [])];
+    e.target.value = '';
+    if (files.length) importVideos(files);
+  });
+  $('btn-record-none').addEventListener('click', () => startRecording(NO_SIGN));
   $('btn-delete').addEventListener('click', removeLastSample);
   $('btn-commit').addEventListener('click', () => {
     if (state.lastResult?.label) commitLetter(state.lastResult.label);
@@ -393,6 +560,7 @@ function bindUi() {
     hintEl.textContent = state.recognizing ? 'распознавание включено' : 'распознавание на паузе';
   });
   $('btn-export').addEventListener('click', exportDataset);
+  $('btn-evaluate').addEventListener('click', evaluateDataset);
   $('import-file').addEventListener('change', (e) => {
     const file = e.target.files?.[0];
     if (file) importDataset(file);
@@ -413,7 +581,7 @@ function bindUi() {
 
 async function frameLoop(now) {
   requestAnimationFrame(frameLoop);
-  if (!state.ready || !state.camera || state.detecting || video.readyState < 2) return;
+  if (!state.ready || state.importing || !state.camera || state.detecting || video.readyState < 2) return;
   if (now - state.lastDetect < FRAME_MS) return;
   state.lastDetect = now;
   state.detecting = true;
@@ -469,6 +637,7 @@ window.__signs = {
   get ready() { return state.ready; },
   get camera() { return state.camera; },
   classify: (frames) => classify(state.dataset, frames, { maxFrames: 16, maxPerLabel: 6 }),
+  evaluate: () => evaluateDataset(),
   normalizeLandmarks,
   addSyntheticSample: (label, frames) => {
     const sample = makeSample(label, frames, { maxFrames: 16 });

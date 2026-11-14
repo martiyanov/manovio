@@ -38,9 +38,12 @@ const result = await page.evaluate(() => {
     label: res.label,
     samples: window.__signs.dataset.samples.length,
     dbInfo: document.querySelector('#db-info')?.textContent || '',
+    noSign: Boolean(document.querySelector('#btn-record-none')),
+    evaluate: Boolean(document.querySelector('#btn-evaluate')),
+    videoImport: Boolean(document.querySelector('#import-videos')),
   };
 });
 console.log(result);
 console.log('errors:', errors.length ? errors.slice(0, 5) : 'нет');
 await browser.close();
-if (result.letters !== 33 || !result.camera || result.label !== 'Б' || !result.dbInfo.includes('Bukva') || !result.dbInfo.includes('Slovo') || errors.length) process.exitCode = 1;
+if (result.letters !== 33 || !result.camera || result.label !== 'Б' || !result.dbInfo.includes('Bukva') || !result.dbInfo.includes('Slovo') || !result.noSign || !result.evaluate || !result.videoImport || errors.length) process.exitCode = 1;

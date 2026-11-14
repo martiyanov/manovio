@@ -13,6 +13,8 @@ export const DACTYL_LETTERS = [
   'Х', 'Ц', 'Ч', 'Ш', 'Щ', 'Ъ', 'Ы', 'Ь', 'Э', 'Ю', 'Я',
 ];
 
+export const NO_SIGN = 'no_event';
+export const ALL_LABELS = [...DACTYL_LETTERS, NO_SIGN];
 export const FEATURE_SIZE = 21 * 3;
 const WRIST = 0;
 const MIDDLE_MCP = 9;
@@ -96,6 +98,7 @@ export function subsampleFrames(frames, maxFrames = 16) {
 export function datasetStats(dataset) {
   const counts = {};
   for (const letter of DACTYL_LETTERS) counts[letter] = 0;
+  counts[NO_SIGN] = 0;
   for (const s of dataset?.samples || []) {
     if (counts[s.label] == null) counts[s.label] = 0;
     counts[s.label] += 1;
@@ -116,7 +119,7 @@ export function classify(dataset, frames, opts = {}) {
   const perLabel = new Map();
   let used = 0;
   for (const sample of samples) {
-    if (!DACTYL_LETTERS.includes(sample.label)) continue;
+    if (!ALL_LABELS.includes(sample.label)) continue;
     if (opts.maxPerLabel && (perLabel.get(sample.label)?.length || 0) >= opts.maxPerLabel) continue;
     const ref = subsampleFrames(sample.frames, opts.maxFrames ?? 16);
     if (!ref.length) continue;
@@ -144,7 +147,7 @@ export function classify(dataset, frames, opts = {}) {
 
 /** Создать образец (с проверкой и прореживанием). */
 export function makeSample(label, frames, meta = {}) {
-  if (!DACTYL_LETTERS.includes(label)) throw new Error(`Неизвестная буква: ${label}`);
+  if (!ALL_LABELS.includes(label)) throw new Error(`Неизвестный класс: ${label}`);
   const clean = (frames || []).filter((f) => Array.isArray(f) && f.length === FEATURE_SIZE);
   if (clean.length < 3) throw new Error('Слишком короткий образец — покажите букву дольше');
   return {
@@ -171,7 +174,7 @@ export function parseDataset(text) {
   if (!data || !Array.isArray(data.samples)) throw new Error('Некорректный датасет');
   const samples = [];
   for (const s of data.samples) {
-    if (!s || !DACTYL_LETTERS.includes(s.label) || !Array.isArray(s.frames)) continue;
+    if (!s || !ALL_LABELS.includes(s.label) || !Array.isArray(s.frames)) continue;
     const frames = s.frames.filter((f) => Array.isArray(f) && f.length === FEATURE_SIZE);
     if (frames.length < 3) continue;
     samples.push({

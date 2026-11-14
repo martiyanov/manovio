@@ -14,6 +14,7 @@ import {
   serializeDataset,
   parseDataset,
   datasetStats,
+  NO_SIGN,
 } from '../signs/engine.js';
 
 function pose({ dx = 0, dy = 0, scale = 1, variant = 0 } = {}) {
@@ -60,7 +61,7 @@ test('дактиль: классификация выбирает букву п�
   assert.equal(res.label, 'Б');
   assert.ok(res.confidence >= 0);
   assert.equal(res.ranking.length, 2);
-  assert.deepEqual(Object.keys(datasetStats(ds).counts).length, DACTYL_LETTERS.length);
+  assert.deepEqual(Object.keys(datasetStats(ds).counts).length, DACTYL_LETTERS.length + 1);
 });
 
 test('дактиль: сериализация и импорт датасета', () => {
@@ -70,4 +71,15 @@ test('дактиль: сериализация и импорт датасета'
   assert.equal(parsed.samples.length, 1);
   assert.equal(parsed.samples[0].label, 'А');
   assert.equal(parsed.samples[0].frames.length, 5);
+});
+
+test('дактиль: класс «нет жеста» записывается и классифицируется', () => {
+  const frame = normalizeLandmarks(pose({ variant: 9 }), 'Right');
+  const ds = { samples: [
+    makeSample('А', [frame, frame, frame]),
+    makeSample(NO_SIGN, [frame, frame, frame]),
+  ] };
+  assert.equal(makeSample(NO_SIGN, [frame, frame, frame]).label, NO_SIGN);
+  assert.equal(classify(ds, [frame]).label !== undefined, true);
+  assert.equal(datasetStats(ds).counts[NO_SIGN], 1);
 });
