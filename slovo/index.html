@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Слова РЖЯ — Bookie</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="slovo.css" />
+</head>
+<body>
+<div class="top">
+  <div>
+    <h1>Слова РЖЯ</h1>
+    <p class="sub">Изолированные жесты Slovo: покажите слово — приложение предложит вариант. Это MVP, не переводчик фраз.</p>
+  </div>
+  <div class="top-right">
+    <span id="status" class="status">загрузка…</span>
+    <a class="link" href="/signs/">← Дактиль</a>
+    <a class="link" href="/pilot/">Пилот</a>
+  </div>
+</div>
+
+<main class="layout">
+  <section class="stage-col">
+    <div class="stage">
+      <video id="video" playsinline muted autoplay></video>
+      <canvas id="overlay"></canvas>
+      <div class="hint" id="hint">Разрешите камеру и покажите жест</div>
+    </div>
+    <div class="camera-row">
+      <button class="btn" id="btn-camera">включить камеру</button>
+      <span class="muted" id="cam-info">камера не запущена</span>
+    </div>
+    <div class="stats" id="model-info">Модель: загрузка…</div>
+  </section>
+
+  <section class="panel">
+    <div class="stats" id="model-status">Модель жестов ещё не обучена.</div>
+    <div class="recognized" id="word">—</div>
+    <div class="confidence"><span id="confidence-bar"></span></div>
+    <div class="muted" id="candidates">Кандидаты появятся здесь</div>
+    <textarea id="text" class="text" rows="4" placeholder="Сюда вставляются слова…"></textarea>
+    <div class="row">
+      <button class="btn accent" id="btn-commit" disabled>вставить слово</button>
+      <button class="btn" id="btn-space">пробел</button>
+      <button class="btn" id="btn-backspace">⌫</button>
+      <button class="btn" id="btn-clear">очистить</button>
+    </div>
+    <label class="check"><input type="checkbox" id="auto-commit" /> автоматически вставлять стабильное слово</label>
+    <p class="hint-small">Держите жест ~1 секунду. Для двух рук показывайте обе руки в кадре. <b>no_event</b> отбрасывается. Вставка вручную надёжнее.</p>
+    <div class="stats" id="eval-info"></div>
+  </section>
+</main>
+<script type="module" src="slovo.js"></script>
+</body>
+</html>

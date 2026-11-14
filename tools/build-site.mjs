@@ -7,8 +7,11 @@ const root = process.cwd();
 const dist = path.join(root, 'dist');
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(dist, { recursive: true });
-for (const dir of ['app', 'signs', 'pilot']) {
-  cpSync(path.join(root, dir), path.join(dist, dir), { recursive: true });
+for (const dir of ['app', 'signs', 'slovo', 'pilot']) {
+  cpSync(path.join(root, dir), path.join(dist, dir), {
+    recursive: true,
+    filter: (src) => !src.includes(`${path.sep}signs${path.sep}db${path.sep}data`) && !src.endsWith('.part'),
+  });
 }
 writeFileSync(path.join(dist, 'index.html'), `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=/pilot/"><title>Bookie</title><a href="/pilot/">Bookie / Дактиль</a>\n`);
 writeFileSync(path.join(dist, '_headers'), `/*\n  X-Content-Type-Options: nosniff\n/*.wasm\n  Content-Type: application/wasm\n/*.onnx\n  Content-Type: application/octet-stream\n`);

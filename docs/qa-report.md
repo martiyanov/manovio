@@ -610,3 +610,20 @@ end-to-end на synthetic данных: 5 классов, 15 train / 5 test, cen
 | `node tools/signs-smoke.mjs` | OK |
 | `node tools/smoke.mjs` | **26/26** |
 | `node tools/qa-probe.mjs` | **22/22** |
+
+
+---
+
+## Пост-QA v24: страница /slovo/ (14.11.2026)
+
+Добавлена страница изолированных слов `/slovo/`: MediaPipe Hands (2 руки),
+признаки под компактные centroids, топ-5, ручная/авто-вставка. Если модель
+`slovo-centroids.json` отсутствует, UI честно показывает «модель не обучена».
+Проверено с synthetic-моделью: загрузка, классы, classify без JS-ошибок;
+без модели — камера и MediaPipe работают, страница не падает.
+
+| Команда | Результат |
+|---|---|
+| `npm test` | **80/80** |
+| `node tools/slovo-smoke.mjs` | OK (камера, MediaPipe, статус без модели) |
+| `node tools/signs-smoke.mjs` | OK |

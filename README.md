@@ -175,6 +175,8 @@ pyautogui). Один раз:
 
 ### Дактиль РЖЯ — MVP
 
+Страница слов **[/slovo/](http://127.0.0.1:8765/slovo/)** — интерфейс изолированных жестов Slovo; модель обучается `tools/train_slovo_landmarks.py` после скачивания landmarks. Пока landmarks не скачаны, страница показывает «модель не обучена» и не врёт о распознавании.
+
 Отдельная страница **[/signs/](http://127.0.0.1:8765/signs/)** (ссылка «дактиль» есть и в Bookie): обучение буквам РЖЯ по вашим образцам **или импортированным видео**, DTW-распознавание и текст, класс **«нет жеста»**, проверка качества записи и LOO-оценка базы. Как пользоваться и ограничения — [docs/dactyl.md](docs/dactyl.md). Это **user-dependent тренажёр**, не полноценный переводчик РЖЯ.
 
 Локальная база открытых ресурсов: [signs/db](signs/db/) — 33 буквы дактиля, 1000 классов Slovo (33 буквы + 967 жестов), предобученная ONNX-модель Bukva (9.1 МБ, top-1 83.6%), лицензии и SHA-256. Модель подключена к `/signs/` через ONNX Runtime Web; в «Распознавании» источник можно переключить между Bukva и вашими DTW-образцами.
@@ -323,6 +325,8 @@ node tools/qa-probe.mjs # 22 независимые QA-проверки (по ж
 - `tests/signs-db.test.mjs` — локальная база, классы Slovo и модель Bukva (SHA-256).
 - `tests/slovo-trainer.test.mjs` — synthetic train/test для compact landmark-модели Slovo.
 - `tools/train_slovo_landmarks.py` — центроидный тренер Slovo по landmarks (без test-утечки).
+- `tools/slovo-smoke.mjs` — headless-проверка `/slovo/` без модели.
+- `docs/slovo.md` — словарь Slovo, тренер и ограничения.
 - `tools/latency-probe.mjs` — замер MediaPipe и задержки тап-детектора.
 - `tools/signs-smoke.mjs` — headless-проверка страницы дактиля и классификатора.
 - `signs/` — страница «Дактиль РЖЯ» отдельным приложением.
