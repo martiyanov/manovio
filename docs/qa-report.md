@@ -590,3 +590,23 @@ Web (vendored, offline): вход `[1,8,3,224,224]`, выход `[1,34]`. В и�
 | `npm test` | **79/79** |
 | `node tools/smoke.mjs` | **26/26** |
 | `node tools/qa-probe.mjs` | **22/22** |
+
+
+---
+
+## Пост-QA v23: компактный тренер Slovo (14.11.2026)
+
+Добавлен `tools/train_slovo_landmarks.py`: строит компактную landmark-модель
+(центроиды классов) по `slovo_mediapipe.json`, использует только train-сплит,
+считает top-1 на официальном test. Тест `tests/slovo-trainer.test.mjs` проверяет
+end-to-end на synthetic данных: 5 классов, 15 train / 5 test, centroids.
+Тяжёлая MViT-модель не обязательна для браузера; landmarks-подход даёт
+компактный JSON. Полные 1.2 ГБ landmarks ещё не скачаны (сервер обрывает
+соединение); аннотации и split уже готовы.
+
+| Команда | Результат |
+|---|---|
+| `npm test` | **80/80** |
+| `node tools/signs-smoke.mjs` | OK |
+| `node tools/smoke.mjs` | **26/26** |
+| `node tools/qa-probe.mjs` | **22/22** |
