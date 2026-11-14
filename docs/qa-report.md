@@ -646,3 +646,21 @@ centroids-модель. На странице есть словарь 1000 сл�
 | `node tools/slovo-smoke.mjs` | OK: MViT `[1,1001]`, камера, словарь |
 | `node tools/smoke.mjs` | **26/26** |
 | `node tools/qa-probe.mjs` | **22/22** |
+
+
+---
+
+## Пост-QA v26: реальные test-клипы Slovo (14.11.2026)
+
+Проверка MViT на 5 извлечённых test-клипах Slovo (HTTP Range, без полного zip):
+**3/5** top-1 (Д, Ё, Ж верно; Т→П, К→бы). Это честный мини-тест, не замена
+полному test split. MViT-модель подключена к `/slovo/`, вход
+`[1,1,3,16,224,224]`, выход `[1,1001]`.
+
+| Команда | Результат |
+|---|---|
+| `npm test` | **80/80** |
+| `node tools/slovo-smoke.mjs` | OK: MViT `[1,1001]`, камера, словарь |
+| `node tools/signs-smoke.mjs` | OK: Bukva `[1,34]` |
+| `node tools/smoke.mjs` | **26/26** |
+| `node tools/qa-probe.mjs` | **22/22** |

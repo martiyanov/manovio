@@ -165,23 +165,27 @@ function softmax(logits) {
   return exps.map((v) => v / sum);
 }
 
-function captureMViTFrame() {
+function captureFrameFrom(source) {
   if (!state.mvitCanvas) {
     state.mvitCanvas = document.createElement('canvas');
     state.mvitCanvas.width = MODEL_SIZE;
     state.mvitCanvas.height = MODEL_SIZE;
     state.mvitCtx = state.mvitCanvas.getContext('2d', { willReadFrequently: true });
   }
-  const w = video.videoWidth;
-  const h = video.videoHeight;
+  const w = source.videoWidth;
+  const h = source.videoHeight;
   if (!w || !h) return null;
   const scale = Math.min(MODEL_SIZE / w, MODEL_SIZE / h);
   const dw = Math.round(w * scale), dh = Math.round(h * scale);
   const dx = Math.round((MODEL_SIZE - dw) / 2), dy = Math.round((MODEL_SIZE - dh) / 2);
   state.mvitCtx.fillStyle = 'rgb(114,114,114)';
   state.mvitCtx.fillRect(0, 0, MODEL_SIZE, MODEL_SIZE);
-  state.mvitCtx.drawImage(video, dx, dy, dw, dh);
+  state.mvitCtx.drawImage(source, dx, dy, dw, dh);
   return state.mvitCtx.getImageData(0, 0, MODEL_SIZE, MODEL_SIZE).data;
+}
+
+function captureMViTFrame() {
+  return captureFrameFrom(video);
 }
 
 async function runMViT() {
@@ -189,37 +193,77 @@ async function runMViT() {
   const frames = state.rgbQueue.splice(0, MVIT_FRAMES);
   state.mvitBusy = true;
   try {
-    const plane = MODEL_SIZE * MODEL_SIZE;
-    const input = new Float32Array(3 * MVIT_FRAMES * plane);
-    const mean = [123.675, 116.28, 103.53];
-    const std = [58.395, 57.12, 57.375];
-    for (let t = 0; t < MVIT_FRAMES; t++) {
-      const data = frames[t];
-      for (let p = 0; p < plane; p++) {
-        for (let c = 0; c < 3; c++) {
-          // layout [1,1,C,T,H,W]
-          input[(c * MVIT_FRAMES + t) * plane + p] = (data[p * 4 + c] - mean[c]) / std[c];
-        }
-      }
-    }
-    const tensor = new state.ort.Tensor('float32', input, [1, 1, 3, MVIT_FRAMES, MODEL_SIZE, MODEL_SIZE]);
-    const out = await state.mvit.run({ input: tensor });
-    const logits = Array.from(out.output.data);
-    const probs = softmax(logits);
-    const ranking = probs.map((p, i) => ({ label: state.mvitClasses[i] || String(i), id: i, score: p }))
-      .sort((a, b) => b.score - a.score).slice(0, 5);
-    const top = ranking[0];
-    state.mvitLast = { label: top.label, id: top.id, confidence: top.score, top };
+    const result = await inferMViTFrames(frames);
+    state.mvitLast = result;
     if (state.source === 'mvit') {
-      state.result = state.mvitLast;
-      renderResult(state.result);
-      if ($('auto-commit').checked) autoCommit(state.result);
+      state.result = result;
+      renderResult(result);
+      if ($('auto-commit').checked) autoCommit(result);
     }
   } catch (err) {
     console.error('[slovo] mvit infer', err);
     $('model-status').textContent = `MViT: ошибка инференса (${err.message})`;
   } finally {
     state.mvitBusy = false;
+  }
+}
+
+async function inferMViTFrames(frames) {
+  const plane = MODEL_SIZE * MODEL_SIZE;
+  const input = new Float32Array(3 * MVIT_FRAMES * plane);
+  const mean = [123.675, 116.28, 103.53];
+  const std = [58.395, 57.12, 57.375];
+  for (let t = 0; t < MVIT_FRAMES; t++) {
+    const data = frames[t];
+    for (let p = 0; p < plane; p++) {
+      for (let c = 0; c < 3; c++) {
+        input[(c * MVIT_FRAMES + t) * plane + p] = (data[p * 4 + c] - mean[c]) / std[c];
+      }
+    }
+  }
+  const tensor = new state.ort.Tensor('float32', input, [1, 1, 3, MVIT_FRAMES, MODEL_SIZE, MODEL_SIZE]);
+  const out = await state.mvit.run({ input: tensor });
+  const probs = softmax(Array.from(out.output.data));
+  const ranking = probs.map((p, i) => ({ label: state.mvitClasses[i] || String(i), id: i, score: p }))
+    .sort((a, b) => b.score - a.score).slice(0, 5);
+  const top = ranking[0];
+  const topSum = ranking.reduce((sum, x) => sum + x.score, 0) || 1;
+  return { label: top.label, id: top.id, confidence: top.score / topSum, rawConfidence: top.score, top };
+}
+
+function waitVideoFrame(v) {
+  return new Promise((resolve) => {
+    if (typeof v.requestVideoFrameCallback === 'function') {
+      const timer = setTimeout(resolve, 150);
+      v.requestVideoFrameCallback(() => { clearTimeout(timer); resolve(); });
+    } else setTimeout(resolve, 40);
+  });
+}
+
+async function inferVideo(url) {
+  const v = document.createElement('video');
+  v.src = url; v.muted = true; v.playsInline = true; v.preload = 'auto';
+  try {
+    await new Promise((resolve, reject) => {
+      v.onloadedmetadata = resolve;
+      v.onerror = () => reject(new Error('video load failed'));
+    });
+    await v.play();
+    const frames = [];
+    const start = performance.now();
+    const maxMs = Math.min(6000, (v.duration || 4) * 1000);
+    while (!v.ended && performance.now() - start < maxMs) {
+      await waitVideoFrame(v);
+      const f = captureFrameFrom(v);
+      if (f) frames.push(f);
+    }
+    v.pause();
+    if (frames.length < MVIT_FRAMES) throw new Error(`only ${frames.length} frames`);
+    const idx = [];
+    for (let i = 0; i < MVIT_FRAMES; i++) idx.push(Math.round((i * (frames.length - 1)) / (MVIT_FRAMES - 1)));
+    return await inferMViTFrames(idx.map((i) => frames[i]));
+  } finally {
+    v.pause(); v.removeAttribute('src'); v.load();
   }
 }
 
@@ -255,7 +299,8 @@ function renderResult(result) {
   wordEl.textContent = skip ? 'нет жеста' : result.label;
   $('btn-commit').disabled = skip;
   confidenceBar.style.width = `${Math.max(2, Math.round(result.confidence * 100))}%`;
-  candidatesEl.textContent = result.top.map((x, i) => `${i + 1}. ${x.label} · ${(x.confidence ? '' : '')}${x.score.toFixed(2)}`).join('   ');
+  const mvit = result.rawConfidence !== undefined;
+  candidatesEl.textContent = result.top.map((x, i) => `${i + 1}. ${x.label} · ${mvit ? (x.score * 100).toFixed(2) + '%' : x.score.toFixed(2)}`).join('   ');
 }
 
 function commitWord(label) {
@@ -267,7 +312,7 @@ function commitWord(label) {
 }
 
 function autoCommit(result) {
-  if (!result || result.label === 'no_event' || result.confidence < 0.35) return;
+  if (!result || result.label === 'no_event' || result.confidence < (result.rawConfidence !== undefined ? 0.2 : 0.35)) return;
   if (result.label === state.stableLabel) state.stableCount += 1;
   else { state.stableLabel = result.label; state.stableCount = 1; }
   if (state.stableCount < 3 || performance.now() < state.blockedUntil) return;
@@ -501,6 +546,7 @@ window.__slovo = {
   get camera() { return state.camera; },
   get model() { return state.model; },
   get mvitReady() { return state.mvitReady; },
+  inferVideo: (url) => inferVideo(url),
   testMViT: async () => {
     if (!state.mvit || !state.ort) return null;
     const n = 3 * MVIT_FRAMES * MODEL_SIZE * MODEL_SIZE;
