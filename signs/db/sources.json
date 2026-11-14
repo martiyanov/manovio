@@ -50,6 +50,19 @@
       "sha256": "c8bff60a5da17f63d45a4d0fa348b402938d2fb5db8c672cf8b7ca04ec0c3dba",
       "top1": 0.836,
       "license": "CC BY-SA 4.0 (variant)"
+    },
+    {
+      "name": "Slovo MViTv2-small-16-4",
+      "task": "isolated RSL signs (1000 classes + no-sign)",
+      "input": "16 frames x 224x224, mean=[123.675,116.28,103.53], std=[58.395,57.12,57.375]",
+      "frames": 16,
+      "frameInterval": 4,
+      "top1": 0.5835,
+      "sizeBytes": 140510654,
+      "status": "candidate; not yet integrated in the page",
+      "url": "https://rndml-team-cv.obs.ru-moscow-1.hc.sbercloud.ru/datasets/slovo/models/mvit/onnx/mvit16-4.onnx",
+      "license": "CC BY-SA 4.0 (variant)",
+      "note": "140 MB; browser integration requires ORT Web and is heavier than Bukva. Consider a compact landmark model instead."
     }
   ],
   "licenses": [
