@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** Headless-проверка страницы «Слова РЖЯ»: камера, MediaPipe, отсутствие модели не ломает UI. */
+/** Headless-проверка страницы «Слова РЖЯ»: камера, MediaPipe, MViT 1001 класс. */
 import puppeteer from 'puppeteer-core';
 const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const URL = process.env.TT_URL || 'http://127.0.0.1:8765/slovo/';
@@ -12,8 +12,9 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 await page.goto(URL, { waitUntil: 'networkidle2' });
 await page.waitForFunction(() => window.__slovo?.ready === true, { timeout: 20000 });
+await page.waitForFunction(() => window.__slovo?.mvitReady === true, { timeout: 60000 });
 await page.waitForFunction(() => window.__slovo?.camera === true, { timeout: 20000 });
-const result = await page.evaluate(() => ({
+const result = await page.evaluate(async () => ({
   title: document.title,
   ready: window.__slovo.ready,
   camera: window.__slovo.camera,
@@ -21,8 +22,10 @@ const result = await page.evaluate(() => ({
   status: document.querySelector('#model-status')?.textContent || '',
   candidates: document.querySelector('#candidates')?.textContent || '',
   words: document.querySelector('#text')?.value || '',
+  mvit: await window.__slovo.testMViT(),
+  dictionary: document.querySelectorAll('.dict-item').length,
 }));
 console.log(result);
 console.log('errors:', errors.length ? errors.slice(0, 5) : 'нет');
 await browser.close();
-if (!result.ready || !result.camera || (!result.model && !result.status.includes('не обучена')) || errors.length) process.exitCode = 1;
+if (!result.ready || !result.camera || !result.status.includes('MViT') || JSON.stringify(result.mvit?.shape) !== JSON.stringify([1,1001]) || result.dictionary < 10 || errors.length) process.exitCode = 1;

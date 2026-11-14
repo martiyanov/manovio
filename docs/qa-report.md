@@ -627,3 +627,22 @@ end-to-end на synthetic данных: 5 классов, 15 train / 5 test, cen
 | `npm test` | **80/80** |
 | `node tools/slovo-smoke.mjs` | OK (камера, MediaPipe, статус без модели) |
 | `node tools/signs-smoke.mjs` | OK |
+
+
+---
+
+## Пост-QA v25: Slovo MViT в браузере (14.11.2026)
+
+MViTv2-small-16-4 (140 МБ) докачана по HTTP Range (чанки + ремонт нулевых
+блоков), проверена: вход `[1,1,3,16,224,224]`, выход `[1,1001]`. Подключена к
+`/slovo/` через ONNX Runtime Web (WASM, локально), рядом остаётся компактная
+centroids-модель. На странице есть словарь 1000 слов, топ-5 и ручная вставка.
+В built-site (`dist/`) модель отдаётся с кодом 200; смоук на 8777 прошёл.
+
+| Команда | Результат |
+|---|---|
+| `npm test` | **80/80** |
+| `node tools/signs-smoke.mjs` | OK: Bukva `[1,34]` |
+| `node tools/slovo-smoke.mjs` | OK: MViT `[1,1001]`, камера, словарь |
+| `node tools/smoke.mjs` | **26/26** |
+| `node tools/qa-probe.mjs` | **22/22** |

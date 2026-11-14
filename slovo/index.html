@@ -35,7 +35,15 @@
   </section>
 
   <section class="panel">
-    <div class="stats" id="model-status">Модель жестов ещё не обучена.</div>
+    <div class="stats" id="model-status">Модель жестов: загрузка…</div>
+    <div class="source-row">
+      <label class="muted">Модель:
+        <select id="model-select">
+          <option value="mvit">MViT — 1001 класс (140 МБ)</option>
+          <option value="centroids">centroids — компактная</option>
+        </select>
+      </label>
+    </div>
     <div class="recognized" id="word">—</div>
     <div class="confidence"><span id="confidence-bar"></span></div>
     <div class="muted" id="candidates">Кандидаты появятся здесь</div>
@@ -49,6 +57,11 @@
     <label class="check"><input type="checkbox" id="auto-commit" /> автоматически вставлять стабильное слово</label>
     <p class="hint-small">Держите жест ~1 секунду. Для двух рук показывайте обе руки в кадре. <b>no_event</b> отбрасывается. Вставка вручную надёжнее.</p>
     <div class="stats" id="eval-info"></div>
+    <details class="dict">
+      <summary>Словарь Slovo <span class="muted" id="dict-count"></span></summary>
+      <input id="dict-search" class="dict-search" placeholder="поиск слова…" />
+      <div id="dict-list" class="dict-list"></div>
+    </details>
   </section>
 </main>
 <script type="module" src="slovo.js"></script>

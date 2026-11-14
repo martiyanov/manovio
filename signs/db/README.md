@@ -27,7 +27,8 @@
 - **Bukva** (дактив): 3 757 видео, 33 буквы, 155 подписывающих, ~4 ч, 27 ГБ,
   CC BY-SA 4.0 (variant), [GitHub](https://github.com/ai-forever/bukva).
 - **Slovo** (33 буквы + 967 жестов): 20 400 видео, 1 000 классов, 194 подписывающих,
-  ~16 ГБ + 1.2 ГБ landmarks; аннотации и split уже в `signs/db`; CC BY-SA 4.0 (variant),
+  ~16 ГБ + 1.2 ГБ landmarks; аннотации и split уже в `signs/db`; MViT 16-4
+  (140 МБ) подключена к `/slovo/`; CC BY-SA 4.0 (variant),
   [GitHub](https://github.com/hukenovs/slovo).
 - **Znaki** (непрерывный дактиль): 37 252 образца, 68 подписывающих, 35.4 ч,
   CC BY-NC-SA 4.0; в репозиторий не включён, только метаданные.

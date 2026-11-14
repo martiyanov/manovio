@@ -10,7 +10,9 @@ mkdirSync(dist, { recursive: true });
 for (const dir of ['app', 'signs', 'slovo', 'pilot']) {
   cpSync(path.join(root, dir), path.join(dist, dir), {
     recursive: true,
-    filter: (src) => !src.includes(`${path.sep}signs${path.sep}db${path.sep}data`) && !src.endsWith('.part'),
+    filter: (src) =>
+      !src.includes(`${path.sep}signs${path.sep}db${path.sep}data`) &&
+      !src.endsWith('.part'),
   });
 }
 writeFileSync(path.join(dist, 'index.html'), `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0; url=/pilot/"><title>Bookie</title><a href="/pilot/">Bookie / Дактиль</a>\n`);

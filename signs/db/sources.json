@@ -59,10 +59,23 @@
       "frameInterval": 4,
       "top1": 0.5835,
       "sizeBytes": 140510654,
-      "status": "candidate; not yet integrated in the page",
+      "status": "integrated into /slovo/ via ONNX Runtime Web",
       "url": "https://rndml-team-cv.obs.ru-moscow-1.hc.sbercloud.ru/datasets/slovo/models/mvit/onnx/mvit16-4.onnx",
       "license": "CC BY-SA 4.0 (variant)",
-      "note": "140 MB; browser integration requires ORT Web and is heavier than Bukva. Consider a compact landmark model instead."
+      "note": "140 MB; browser integration requires ORT Web and is heavier than Bukva. Consider a compact landmark model instead.",
+      "sha256": "cb3df2479819175e8c1c99eb23ef9d057cf7e5408df69f82f6e4f0ad8531282a",
+      "inputShape": [
+        1,
+        1,
+        3,
+        16,
+        224,
+        224
+      ],
+      "outputShape": [
+        1,
+        1001
+      ]
     }
   ],
   "licenses": [

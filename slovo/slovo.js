@@ -6,6 +6,9 @@
 import { FilesetResolver, HandLandmarker } from '/app/vendor/mediapipe/vision_bundle.mjs';
 
 const MODEL_URL = '/signs/db/slovo-centroids.json';
+const MVIT_URL = '/signs/db/models/slovo-mvit16-4.onnx';
+const MODEL_SIZE = 224;
+const MVIT_FRAMES = 16;
 const LEN = 16;
 const HAND_POINTS = 21;
 const HAND_DIM = HAND_POINTS * 3;
@@ -16,6 +19,18 @@ const COOLDOWN_MS = 1500;
 const state = {
   model: null,
   modelError: null,
+  mvit: null,
+  mvitReady: false,
+  mvitClasses: [],
+  ort: null,
+  source: 'mvit',
+  rgbQueue: [],
+  mvitFrameCounter: 0,
+  mvitBusy: false,
+  mvitCanvas: null,
+  mvitCtx: null,
+  mvitLast: null,
+  mvitStatus: '',
   ready: false,
   camera: false,
   stream: null,
@@ -29,6 +44,7 @@ const state = {
   lastCommitted: null,
   blockedUntil: 0,
   raf: 0,
+  words: [],
 };
 
 const $ = (id) => document.getElementById(id);
@@ -122,7 +138,7 @@ function standardize(feature) {
   return out;
 }
 
-function classify(feature) {
+function classifyCentroids(feature) {
   if (!state.model || !state.model.centroids?.length) return null;
   const q = standardize(feature);
   const scores = state.model.centroids.map((row) => {
@@ -142,10 +158,95 @@ function classify(feature) {
   return { label: top[0].label, id: top[0].id, confidence: exps[0] / sum, top };
 }
 
+function softmax(logits) {
+  const max = Math.max(...logits);
+  const exps = logits.map((v) => Math.exp(v - max));
+  const sum = exps.reduce((a, b) => a + b, 0) || 1;
+  return exps.map((v) => v / sum);
+}
+
+function captureMViTFrame() {
+  if (!state.mvitCanvas) {
+    state.mvitCanvas = document.createElement('canvas');
+    state.mvitCanvas.width = MODEL_SIZE;
+    state.mvitCanvas.height = MODEL_SIZE;
+    state.mvitCtx = state.mvitCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  const w = video.videoWidth;
+  const h = video.videoHeight;
+  if (!w || !h) return null;
+  const scale = Math.min(MODEL_SIZE / w, MODEL_SIZE / h);
+  const dw = Math.round(w * scale), dh = Math.round(h * scale);
+  const dx = Math.round((MODEL_SIZE - dw) / 2), dy = Math.round((MODEL_SIZE - dh) / 2);
+  state.mvitCtx.fillStyle = 'rgb(114,114,114)';
+  state.mvitCtx.fillRect(0, 0, MODEL_SIZE, MODEL_SIZE);
+  state.mvitCtx.drawImage(video, dx, dy, dw, dh);
+  return state.mvitCtx.getImageData(0, 0, MODEL_SIZE, MODEL_SIZE).data;
+}
+
+async function runMViT() {
+  if (!state.mvitReady || !state.mvit || state.mvitBusy || state.rgbQueue.length < MVIT_FRAMES) return;
+  const frames = state.rgbQueue.splice(0, MVIT_FRAMES);
+  state.mvitBusy = true;
+  try {
+    const plane = MODEL_SIZE * MODEL_SIZE;
+    const input = new Float32Array(3 * MVIT_FRAMES * plane);
+    const mean = [123.675, 116.28, 103.53];
+    const std = [58.395, 57.12, 57.375];
+    for (let t = 0; t < MVIT_FRAMES; t++) {
+      const data = frames[t];
+      for (let p = 0; p < plane; p++) {
+        for (let c = 0; c < 3; c++) {
+          // layout [1,1,C,T,H,W]
+          input[(c * MVIT_FRAMES + t) * plane + p] = (data[p * 4 + c] - mean[c]) / std[c];
+        }
+      }
+    }
+    const tensor = new state.ort.Tensor('float32', input, [1, 1, 3, MVIT_FRAMES, MODEL_SIZE, MODEL_SIZE]);
+    const out = await state.mvit.run({ input: tensor });
+    const logits = Array.from(out.output.data);
+    const probs = softmax(logits);
+    const ranking = probs.map((p, i) => ({ label: state.mvitClasses[i] || String(i), id: i, score: p }))
+      .sort((a, b) => b.score - a.score).slice(0, 5);
+    const top = ranking[0];
+    state.mvitLast = { label: top.label, id: top.id, confidence: top.score, top };
+    if (state.source === 'mvit') {
+      state.result = state.mvitLast;
+      renderResult(state.result);
+      if ($('auto-commit').checked) autoCommit(state.result);
+    }
+  } catch (err) {
+    console.error('[slovo] mvit infer', err);
+    $('model-status').textContent = `MViT: ошибка инференса (${err.message})`;
+  } finally {
+    state.mvitBusy = false;
+  }
+}
+
+function activeModelReady() {
+  return state.source === 'mvit' ? state.mvitReady : Boolean(state.model);
+}
+
+function updateModelUI() {
+  const bits = [];
+  if (state.mvitReady) bits.push('MViT 1001 класс · test top-1 58.35%');
+  if (state.model) bits.push(`centroids ${state.model.classes.length} классов`);
+  if (bits.length) {
+    $('model-status').textContent = `Модель: ${bits.join(' · ')}`;
+  } else {
+    $('model-status').innerHTML =
+      'Модель жестов ещё не загружена.<br><span class="muted">MViT: 140 МБ; centroids: обучите <code>slovo-centroids.json</code>.</span>';
+  }
+  $('model-info').textContent = state.mvitReady ? 'MViT: ONNX Runtime Web, 16 кадров 224×224' : (state.model ? 'centroids: компактная landmark-модель' : 'Модель: нет');
+  $('eval-info').textContent = state.model?.eval
+    ? `Centroids: train ${(state.model.eval.trainTop1 * 100).toFixed(1)}% · test ${(state.model.eval.testTop1 * 100).toFixed(1)}% (${state.model.eval.testSamples} клипов)`
+    : (state.mvitReady ? 'MViT: top-1 58.35% на официальном test Slovo' : '');
+}
+
 function renderResult(result) {
   if (!result) {
     wordEl.textContent = '—';
-    candidatesEl.textContent = state.model ? 'пока нет уверенного распознавания' : 'Сначала обучите модель: signs/db/slovo-centroids.json';
+    candidatesEl.textContent = activeModelReady() ? 'пока нет уверенного распознавания' : 'Сначала загрузите MViT или обучите centroids';
     confidenceBar.style.width = '0%';
     $('btn-commit').disabled = true;
     return;
@@ -220,11 +321,20 @@ function loop(now) {
     if (hands.length) {
       state.features.push(frameFeature(hands));
       if (state.features.length > 32) state.features.shift();
-      hintEl.textContent = state.model ? 'жест виден · держите ~1 с' : 'камера работает, но модель не обучена';
-      if (state.model && state.features.length >= LEN && now - state.lastInfer >= INFER_MS) {
+      hintEl.textContent = activeModelReady() ? 'жест виден · держите ~1 с' : 'камера работает, но модель не обучена';
+      if (state.source === 'mvit' && state.mvitReady && hands.length) {
+        state.mvitFrameCounter += 1;
+        if (state.mvitFrameCounter % 4 === 0) {
+          const frame = captureMViTFrame();
+          if (frame) {
+            state.rgbQueue.push(frame);
+            if (state.rgbQueue.length >= MVIT_FRAMES && !state.mvitBusy) runMViT();
+          }
+        }
+      } else if (state.source === 'centroids' && state.model && state.features.length >= LEN && now - state.lastInfer >= INFER_MS) {
         state.lastInfer = now;
         const feature = sequenceFeature(state.features.slice(-LEN));
-        const res = classify(feature);
+        const res = classifyCentroids(feature);
         state.result = res;
         renderResult(res);
         if ($('auto-commit').checked) autoCommit(res);
@@ -232,7 +342,7 @@ function loop(now) {
     } else {
       state.features = [];
       state.stableCount = 0;
-      if (state.model) hintEl.textContent = 'покажите жест в кадре';
+      if (activeModelReady()) hintEl.textContent = 'покажите жест в кадре';
     }
   } catch (err) {
     console.warn('[slovo] detect', err);
@@ -260,28 +370,41 @@ async function initLandmarker() {
   setStatus('руки готовы', 'ok');
 }
 
-async function initModel() {
+async function initCentroids() {
   try {
     const res = await fetch(MODEL_URL, { cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const model = await res.json();
     if (!model.centroids?.length || !model.mean || !model.std) throw new Error('неверный формат модели');
     state.model = model;
-    $('model-status').textContent =
-      `Модель Slovo: ${model.classes.length} классов · test top-1 ${(model.eval?.testTop1 * 100 || 0).toFixed(1)}%`;
-    $('model-info').textContent = `Модель: ${model.classes.length} классов · ${model.feature?.dim || model.mean.length} признаков`;
-    $('eval-info').textContent = model.eval
-      ? `Оценка: train ${(model.eval.trainTop1 * 100).toFixed(1)}% · test ${(model.eval.testTop1 * 100).toFixed(1)}% (${model.eval.testSamples} клипов)`
-      : '';
+    updateModelUI();
     renderResult(null);
   } catch (err) {
     state.modelError = err;
-    $('model-status').innerHTML =
-      'Модель жестов ещё не обучена.<br><span class="muted">Нужен файл <code>signs/db/slovo-centroids.json</code>; тренер: <code>tools/train_slovo_landmarks.py</code>.</span>';
-    $('model-info').textContent = 'Модель: не найдена';
-    $('eval-info').textContent = '';
-    console.warn('[slovo] model', err.message);
+    console.warn('[slovo] centroids', err.message);
+    updateModelUI();
     renderResult(null);
+  }
+}
+
+async function initMViT() {
+  $('model-status').textContent = 'MViT: загрузка 140 МБ…';
+  try {
+    const ort = await import('/signs/vendor/onnx/ort.min.mjs');
+    ort.env.wasm.wasmPaths = '/signs/vendor/onnx/';
+    ort.env.wasm.numThreads = 1;
+    const session = await ort.InferenceSession.create(MVIT_URL, { executionProviders: ['wasm'] });
+    const data = await fetch('/signs/db/rsl-signs.json').then((r) => r.json());
+    state.ort = ort;
+    state.mvit = session;
+    state.mvitClasses = data.signs.map((s) => s.text).concat(['---']);
+    state.mvitReady = true;
+    updateModelUI();
+    renderResult(null);
+  } catch (err) {
+    console.error('[slovo] mvit load', err);
+    state.mvitStatus = err.message;
+    updateModelUI();
   }
 }
 
@@ -306,6 +429,36 @@ async function initCamera() {
   }
 }
 
+async function initDictionary() {
+  try {
+    const data = await fetch('/signs/db/rsl-signs.json').then((r) => r.json());
+    state.words = data.signs || [];
+    $('dict-count').textContent = `(${state.words.length})`;
+    renderDictionary('');
+  } catch (err) {
+    console.warn('[slovo] dictionary', err);
+    $('dict-list').textContent = 'Словарь не загрузился';
+  }
+}
+
+function renderDictionary(query) {
+  const q = query.trim().toLowerCase();
+  const list = state.words.filter((w) => !q || w.text.toLowerCase().includes(q)).slice(0, 120);
+  $('dict-list').innerHTML = '';
+  for (const w of list) {
+    const b = document.createElement('button');
+    b.className = 'dict-item';
+    b.type = 'button';
+    b.textContent = w.text;
+    b.title = `класс ${w.id}`;
+    b.addEventListener('click', () => {
+      textEl.value += (textEl.value && !/\s$/.test(textEl.value) ? ' ' : '') + w.text;
+    });
+    $('dict-list').appendChild(b);
+  }
+  if (!list.length) $('dict-list').textContent = 'Ничего не найдено';
+}
+
 function bind() {
   $('btn-camera').addEventListener('click', initCamera);
   $('btn-commit').addEventListener('click', () => {
@@ -314,12 +467,24 @@ function bind() {
   $('btn-space').addEventListener('click', () => { textEl.value += ' '; });
   $('btn-backspace').addEventListener('click', () => { textEl.value = textEl.value.slice(0, -1); });
   $('btn-clear').addEventListener('click', () => { textEl.value = ''; });
+  $('dict-search').addEventListener('input', (e) => renderDictionary(e.target.value));
+  $('model-select').addEventListener('change', (e) => {
+    state.source = e.target.value;
+    state.features = [];
+    state.rgbQueue = [];
+    state.result = null;
+    state.stableCount = 0;
+    renderResult(null);
+    updateModelUI();
+  });
 }
 
 async function boot() {
   bind();
   renderResult(null);
-  await initModel();
+  await initDictionary();
+  initCentroids();
+  initMViT();
   try {
     await initLandmarker();
     await initCamera();
@@ -335,6 +500,13 @@ window.__slovo = {
   get ready() { return state.ready; },
   get camera() { return state.camera; },
   get model() { return state.model; },
+  get mvitReady() { return state.mvitReady; },
+  testMViT: async () => {
+    if (!state.mvit || !state.ort) return null;
+    const n = 3 * MVIT_FRAMES * MODEL_SIZE * MODEL_SIZE;
+    const out = await state.mvit.run({ input: new state.ort.Tensor('float32', new Float32Array(n), [1, 1, 3, MVIT_FRAMES, MODEL_SIZE, MODEL_SIZE]) });
+    return { shape: out.output.dims, len: out.output.data.length };
+  },
   get result() { return state.result; },
   get features() { return state.features.length; },
   classify: (frames) => {

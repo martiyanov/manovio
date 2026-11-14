@@ -32,3 +32,13 @@ h1 { margin:0; font-size:24px; }
 .check { display:flex; gap:8px; align-items:center; margin:10px 0; color:var(--muted); font-size:13px; }
 .hint-small { color:var(--muted); font-size:12px; }
 @media (max-width:880px) { .layout { grid-template-columns:1fr; } }
+
+.dict { margin-top:12px; border-top:1px solid var(--line); padding-top:10px; }
+.dict summary { cursor:pointer; color:var(--text); font-size:14px; font-weight:650; }
+.dict-search { width:100%; margin:8px 0; padding:8px 10px; border-radius:8px; border:1px solid var(--line); background:#020617; color:var(--text); font:inherit; }
+.dict-list { display:flex; flex-wrap:wrap; gap:6px; max-height:180px; overflow:auto; }
+.dict-item { border:1px solid var(--line); background:var(--panel2); color:var(--text); border-radius:999px; padding:4px 9px; font-size:12px; cursor:pointer; }
+.dict-item:hover { border-color:rgba(34,211,238,.6); }
+
+.source-row { margin: 8px 0; }
+.source-row select { background:#020617; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:6px 8px; font:inherit; }
