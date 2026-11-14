@@ -59,6 +59,16 @@
         <div class="recognized" id="recognized">—</div>
         <div class="confidence"><span id="confidence-bar"></span></div>
         <div class="muted" id="candidates">кандидаты появятся здесь</div>
+        <div class="source-row">
+          <label class="muted">Источник:
+            <select id="source-select">
+              <option value="auto">авто (Bukva / мои образцы)</option>
+              <option value="bukva">Bukva — предобученная</option>
+              <option value="dtw">мои образцы (DTW)</option>
+            </select>
+          </label>
+        </div>
+        <div class="stats" id="pretrained">Bukva: загрузка…</div>
         <textarea id="text" class="text" rows="4" placeholder="Здесь появится текст…"></textarea>
         <div class="row">
           <button class="btn" id="btn-commit" disabled>ввести распознанную</button>
@@ -67,7 +77,7 @@
           <button class="btn" id="btn-clear">очистить</button>
           <button class="btn accent" id="btn-toggle-rec">пауза распознавания</button>
         </div>
-        <p class="hint-small">Держите букву, пока она не стабилизируется. Для динамичных букв показывайте движение в окне ~1 с.</p>
+        <p class="hint-small">Держите букву, пока она не стабилизируется. Для динамичных букв показывайте движение в окне ~1 с. Bukva — готовая модель на 33 буквы; DTW — ваши образцы.</p>
       </section>
 
       <section id="tab-dataset" class="tab-panel" hidden>

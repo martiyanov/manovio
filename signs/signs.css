@@ -55,3 +55,6 @@ canvas { pointer-events: none; }
 .text { width: 100%; margin: 12px 0; resize: vertical; background: #0a1424; border: 1px solid var(--line); border-radius: 12px; color: var(--text); padding: 10px 12px; font: 18px var(--font); }
 .stats { padding: 10px 12px; border-radius: 12px; background: rgba(34, 211, 238, 0.06); border: 1px solid rgba(34, 211, 238, 0.25); margin-bottom: 12px; line-height: 1.6; }
 @media (max-width: 900px) { .layout { grid-template-columns: 1fr; padding: 12px 14px 24px; } .top { padding: 16px 14px 8px; } .letters { grid-template-columns: repeat(6, 1fr); } }
+
+.source-row { margin: 8px 0; }
+.source-row select { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font: inherit; }

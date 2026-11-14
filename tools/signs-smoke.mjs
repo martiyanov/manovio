@@ -14,7 +14,9 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 await page.goto(URL, { waitUntil: 'networkidle2' });
 await page.waitForFunction(() => window.__signs?.ready === true, { timeout: 20000 });
-const result = await page.evaluate(() => {
+await page.waitForFunction(() => window.__signs?.modelReady === true, { timeout: 40000 });
+const result = await page.evaluate(async () => {
+  const modelCheck = await window.__signs.testModel();
   const { normalizeLandmarks } = window.__signs;
   const pose = (variant) => {
     const pts = [];
@@ -41,9 +43,10 @@ const result = await page.evaluate(() => {
     noSign: Boolean(document.querySelector('#btn-record-none')),
     evaluate: Boolean(document.querySelector('#btn-evaluate')),
     videoImport: Boolean(document.querySelector('#import-videos')),
+    modelShape: modelCheck?.shape || null,
   };
 });
 console.log(result);
 console.log('errors:', errors.length ? errors.slice(0, 5) : 'нет');
 await browser.close();
-if (result.letters !== 33 || !result.camera || result.label !== 'Б' || !result.dbInfo.includes('Bukva') || !result.dbInfo.includes('Slovo') || !result.noSign || !result.evaluate || !result.videoImport || errors.length) process.exitCode = 1;
+if (result.letters !== 33 || !result.camera || result.label !== 'Б' || !result.dbInfo.includes('Bukva') || !result.dbInfo.includes('Slovo') || !result.noSign || !result.evaluate || !result.videoImport || JSON.stringify(result.modelShape) !== JSON.stringify([1,34]) || errors.length) process.exitCode = 1;

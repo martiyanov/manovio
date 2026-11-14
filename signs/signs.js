@@ -22,6 +22,10 @@ const MAX_SAMPLES_PER_LETTER = 8;
 const RECORD_MS = 1200;
 const FRAME_MS = 33;
 const BUFFER_FRAMES = 30;
+const MODEL_SIZE = 224;
+const MODEL_FRAMES = 8;
+const MODEL_MEAN = [123.675, 116.28, 103.53];
+const MODEL_STD = [58.395, 57.12, 57.375];
 
 const HAND_CONNECTIONS = [
   [0, 1], [1, 2], [2, 3], [3, 4],
@@ -54,6 +58,22 @@ const state = {
   recording: null,
   importing: false,
   recognizing: true,
+  source: 'auto',
+  modelReady: false,
+  modelStatus: '',
+  ort: null,
+  bukvaSession: null,
+  dactylClasses: [],
+  rgbQueue: [],
+  modelFrameCounter: 0,
+  modelBusy: false,
+  modelStableLabel: null,
+  modelStableCount: 0,
+  modelArmed: true,
+  lastModelCommitted: null,
+  modelResult: null,
+  modelCanvas: null,
+  modelCtx: null,
   lastSeenAt: 0,
   missingFrames: 0,
 };
@@ -211,6 +231,129 @@ function drawHand(landmarks) {
   }
 }
 
+function activeSource() {
+  if (state.source === 'bukva') return 'bukva';
+  if (state.source === 'dtw') return 'dtw';
+  return state.dataset.samples.length ? 'dtw' : 'bukva';
+}
+
+function modelUsable() {
+  return state.modelReady && Boolean(state.bukvaSession) && Boolean(state.ort);
+}
+
+function captureModelFrame() {
+  if (!state.modelCanvas) {
+    state.modelCanvas = document.createElement('canvas');
+    state.modelCanvas.width = MODEL_SIZE;
+    state.modelCanvas.height = MODEL_SIZE;
+    state.modelCtx = state.modelCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  const w = video.videoWidth;
+  const h = video.videoHeight;
+  if (!w || !h) return null;
+  const scale = Math.min(MODEL_SIZE / w, MODEL_SIZE / h);
+  const dw = Math.round(w * scale);
+  const dh = Math.round(h * scale);
+  const dx = Math.round((MODEL_SIZE - dw) / 2);
+  const dy = Math.round((MODEL_SIZE - dh) / 2);
+  state.modelCtx.fillStyle = 'rgb(114,114,114)';
+  state.modelCtx.fillRect(0, 0, MODEL_SIZE, MODEL_SIZE);
+  state.modelCtx.drawImage(video, dx, dy, dw, dh);
+  return state.modelCtx.getImageData(0, 0, MODEL_SIZE, MODEL_SIZE).data;
+}
+
+function softmax(logits) {
+  const max = Math.max(...logits);
+  const exps = logits.map((v) => Math.exp(v - max));
+  const sum = exps.reduce((a, b) => a + b, 0) || 1;
+  return exps.map((v) => v / sum);
+}
+
+async function runBukvaModel() {
+  if (!modelUsable() || state.modelBusy || state.rgbQueue.length < MODEL_FRAMES) return;
+  const frames = state.rgbQueue.splice(0, MODEL_FRAMES);
+  state.modelBusy = true;
+  try {
+    const plane = MODEL_SIZE * MODEL_SIZE;
+    const input = new Float32Array(MODEL_FRAMES * 3 * plane);
+    for (let t = 0; t < MODEL_FRAMES; t++) {
+      const data = frames[t];
+      for (let p = 0; p < plane; p++) {
+        const o = p * 4;
+        for (let c = 0; c < 3; c++) {
+          input[t * 3 * plane + c * plane + p] = (data[o + c] - MODEL_MEAN[c]) / MODEL_STD[c];
+        }
+      }
+    }
+    const tensor = new state.ort.Tensor('float32', input, [1, MODEL_FRAMES, 3, MODEL_SIZE, MODEL_SIZE]);
+    const out = await state.bukvaSession.run({ input: tensor });
+    const logits = Array.from(out.output.data);
+    const probs = softmax(logits);
+    const classes = state.dactylClasses.length ? state.dactylClasses : [];
+    const ranking = probs
+      .map((p, i) => ({ label: classes[i]?.label || String(i), probability: p }))
+      .sort((a, b) => b.probability - a.probability);
+    const best = ranking[0];
+    state.modelResult = {
+      label: best.label,
+      confidence: best.probability,
+      ranking: ranking.slice(0, 3),
+      at: performance.now(),
+    };
+    renderModelResult();
+    if (activeSource() === 'bukva') maybeAutoCommitModel();
+  } catch (err) {
+    console.error('[dactyl] bukva infer', err);
+    state.modelStatus = `Bukva: ошибка инференса`;
+    $('pretrained').textContent = state.modelStatus;
+  } finally {
+    state.modelBusy = false;
+  }
+}
+
+function maybeAutoCommitModel() {
+  const res = state.modelResult;
+  if (!res || !res.label || res.label === NO_SIGN || res.confidence < 0.3) return;
+  if (state.lastModelCommitted && res.label !== state.lastModelCommitted) state.modelArmed = true;
+  if (!state.modelArmed) return;
+  if (res.label === state.modelStableLabel) state.modelStableCount += 1;
+  else {
+    state.modelStableLabel = res.label;
+    state.modelStableCount = 1;
+  }
+  const now = performance.now();
+  if (state.modelStableCount >= 2 && now >= state.blockedUntil) {
+    commitLetter(res.label);
+    state.lastModelCommitted = res.label;
+    state.modelArmed = false;
+    state.modelStableCount = 0;
+    state.modelStableLabel = null;
+    state.rgbQueue = [];
+  }
+}
+
+function renderModelResult() {
+  const el = $('pretrained');
+  if (!el) return;
+  if (!state.modelResult) {
+    el.textContent = state.modelStatus || (modelUsable() ? 'Bukva: готова' : 'Bukva: загрузка…');
+    return;
+  }
+  const r = state.modelResult;
+  const pct = (r.confidence * 100).toFixed(0);
+  el.innerHTML = `Bukva: <b>${r.label}</b> · ${pct}%` +
+    (r.ranking.length > 1
+      ? ` <span class="muted">(${r.ranking.slice(1).map((x) => `${x.label} ${(x.probability * 100).toFixed(0)}%`).join(' · ')})</span>`
+      : '');
+  if (activeSource() === 'bukva') {
+    recognizedEl.textContent = r.label === NO_SIGN ? 'нет жеста' : r.label;
+    const p = Math.round(r.confidence * 100);
+    confidenceBar.style.width = `${Math.max(2, Math.min(100, p))}%`;
+    $('btn-commit').disabled = !r.label || r.label === NO_SIGN;
+    candidatesEl.textContent = r.ranking.map((x, i) => `${i + 1}. ${x.label} · ${(x.probability * 100).toFixed(0)}%`).join('   ');
+  }
+}
+
 function handleResult(result, now) {
   const hasHand = Boolean(result?.landmarks?.length);
   state.hand = hasHand;
@@ -223,6 +366,9 @@ function handleResult(result, now) {
       state.stableCount = 0;
       state.stableLabel = null;
       state.armed = true;
+      state.modelStableCount = 0;
+      state.modelStableLabel = null;
+      state.modelArmed = true;
     }
     return;
   }
@@ -247,7 +393,7 @@ function handleResult(result, now) {
     return;
   }
 
-  if (!state.recognizing || !state.dataset.samples.length || state.recording) return;
+  if (!state.recognizing || !state.dataset.samples.length || state.recording || activeSource() !== 'dtw') return;
   state.buffer.push(features);
   if (state.buffer.length > BUFFER_FRAMES) state.buffer.shift();
   if (now - state.lastClassify < 220) return;
@@ -549,7 +695,8 @@ function bindUi() {
   $('btn-record-none').addEventListener('click', () => startRecording(NO_SIGN));
   $('btn-delete').addEventListener('click', removeLastSample);
   $('btn-commit').addEventListener('click', () => {
-    if (state.lastResult?.label) commitLetter(state.lastResult.label);
+    const label = activeSource() === 'bukva' ? state.modelResult?.label : state.lastResult?.label;
+    if (label) commitLetter(label);
   });
   $('btn-space').addEventListener('click', () => { textEl.value += ' '; });
   $('btn-backspace').addEventListener('click', () => { textEl.value = textEl.value.slice(0, -1); });
@@ -561,6 +708,19 @@ function bindUi() {
   });
   $('btn-export').addEventListener('click', exportDataset);
   $('btn-evaluate').addEventListener('click', evaluateDataset);
+  $('source-select').addEventListener('change', (e) => {
+    state.source = e.target.value;
+    state.buffer = [];
+    state.rgbQueue = [];
+    state.modelResult = null;
+    state.modelStableCount = 0;
+    state.modelStableLabel = null;
+    state.modelArmed = true;
+    recognizedEl.textContent = '—';
+    confidenceBar.style.width = '0%';
+    $('btn-commit').disabled = true;
+    renderModelResult();
+  });
   $('import-file').addEventListener('change', (e) => {
     const file = e.target.files?.[0];
     if (file) importDataset(file);
@@ -589,10 +749,43 @@ async function frameLoop(now) {
     if (overlay.width !== video.videoWidth || overlay.height !== video.videoHeight) resizeCanvas();
     const result = state.landmarker.detectForVideo(video, now);
     handleResult(result, now);
+    if (state.hand && modelUsable() && !state.recording && !state.importing && activeSource() === 'bukva') {
+      state.modelFrameCounter += 1;
+      if (state.modelFrameCounter % 2 === 0) {
+        const frame = captureModelFrame();
+        if (frame) {
+          state.rgbQueue.push(frame);
+          if (state.rgbQueue.length >= MODEL_FRAMES && !state.modelBusy) runBukvaModel();
+        }
+      }
+    }
   } catch (err) {
     console.error('[dactyl] detect', err);
   } finally {
     state.detecting = false;
+  }
+}
+
+async function initBukva() {
+  const el = $('pretrained');
+  state.modelStatus = 'Bukva: загрузка…';
+  if (el) el.textContent = state.modelStatus;
+  try {
+    const ort = await import('/signs/vendor/onnx/ort.min.mjs');
+    ort.env.wasm.wasmPaths = '/signs/vendor/onnx/';
+    ort.env.wasm.numThreads = 1;
+    const session = await ort.InferenceSession.create('/signs/db/models/bukva-mobilenetv2-tsm.onnx', {
+      executionProviders: ['wasm'],
+    });
+    state.ort = ort;
+    state.bukvaSession = session;
+    state.modelReady = true;
+    state.modelStatus = 'Bukva: готова (33 буквы)';
+    renderModelResult();
+  } catch (err) {
+    console.error('[dactyl] bukva load', err);
+    state.modelStatus = `Bukva: не загрузилась (${err.message})`;
+    if (el) el.textContent = state.modelStatus;
   }
 }
 
@@ -603,6 +796,7 @@ async function loadDbInfo() {
       fetch('/signs/db/dactyl.json').then((r) => r.json()),
       fetch('/signs/db/rsl-signs.json').then((r) => r.json()),
     ]);
+    state.dactylClasses = dactyl.classes || [];
     const model = dactyl.model;
     $('db-info').innerHTML =
       `База: <b>${dactyl.letters.length}</b> буквы дактиля (Bukva) · ` +
@@ -618,11 +812,13 @@ async function loadDbInfo() {
 async function boot() {
   renderLetters();
   loadDbInfo();
+  renderModelResult();
   updateTrainingUI();
   bindUi();
   setTab('train');
   try {
     await initModel();
+    initBukva();
     await initCamera();
   } catch (err) {
     console.error('[dactyl] boot', err);
@@ -636,6 +832,15 @@ window.__signs = {
   get dataset() { return state.dataset; },
   get ready() { return state.ready; },
   get camera() { return state.camera; },
+  get modelReady() { return state.modelReady; },
+  get modelResult() { return state.modelResult; },
+  testModel: async () => {
+    if (!state.bukvaSession || !state.ort) return null;
+    const n = MODEL_FRAMES * 3 * MODEL_SIZE * MODEL_SIZE;
+    const input = new Float32Array(n);
+    const out = await state.bukvaSession.run({ input: new state.ort.Tensor('float32', input, [1, MODEL_FRAMES, 3, MODEL_SIZE, MODEL_SIZE]) });
+    return { shape: out.output.dims, len: out.output.data.length };
+  },
   classify: (frames) => classify(state.dataset, frames, { maxFrames: 16, maxPerLabel: 6 }),
   evaluate: () => evaluateDataset(),
   normalizeLandmarks,
