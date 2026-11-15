@@ -1,0 +1,17 @@
+name: Bug
+description: Что-то не работает
+body:
+  - type: textarea
+    id: what
+    attributes: {label: Что произошло}
+    validations: {required: true}
+  - type: textarea
+    id: steps
+    attributes: {label: Шаги воспроизведения}
+    validations: {required: true}
+  - type: input
+    id: env
+    attributes: {label: Браузер/ОС/камера}
+  - type: textarea
+    id: logs
+    attributes: {label: Консоль/скриншот}

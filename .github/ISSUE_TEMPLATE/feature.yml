@@ -1,0 +1,15 @@
+name: Feature
+description: Идея или улучшение
+body:
+  - type: textarea
+    id: problem
+    attributes: {label: Какую проблему решаем}
+    validations: {required: true}
+  - type: textarea
+    id: proposal
+    attributes: {label: Предложение}
+  - type: dropdown
+    id: area
+    attributes:
+      label: Область
+      options: [Дактиль, Слова Slovo, UI/UX, Приватность, Документация, Другое]
