@@ -42,3 +42,5 @@ h1 { margin:0; font-size:24px; }
 
 .source-row { margin: 8px 0; }
 .source-row select { background:#020617; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:6px 8px; font:inherit; }
+
+.file-btn { cursor:pointer; }

@@ -513,6 +513,24 @@ function bind() {
   $('btn-backspace').addEventListener('click', () => { textEl.value = textEl.value.slice(0, -1); });
   $('btn-clear').addEventListener('click', () => { textEl.value = ''; });
   $('dict-search').addEventListener('input', (e) => renderDictionary(e.target.value));
+  $('import-video').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    hintEl.textContent = 'проверяю видео…';
+    try {
+      const res = await inferVideo(url);
+      state.result = res;
+      renderResult(res);
+      hintEl.textContent = `видео: ${res.label} · ${(res.confidence * 100).toFixed(0)}%`;
+    } catch (err) {
+      console.error('[slovo] import video', err);
+      hintEl.textContent = `видео не обработалось: ${err.message}`;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  });
   $('model-select').addEventListener('change', (e) => {
     state.source = e.target.value;
     state.features = [];

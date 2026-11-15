@@ -1,0 +1,49 @@
+Bookie / TableType RSL — NOTICE
+================================
+
+Copyright 2026 the Bookie/TableType contributors.
+
+The original source code in this repository is licensed under the
+Apache License, Version 2.0 (see LICENSE), **except** for third-party files,
+model weights, datasets and annotations, which remain under their own licenses.
+
+No source code, model weights or class lists from the Easy_sign project
+(https://github.com/ai-forever/easy_sign) were copied into this repository.
+Easy_sign was used only as a public behavioural benchmark/reference.
+
+Third-party components and data
+-------------------------------
+
+1. MediaPipe / Hand Landmarker / Face Landmarker
+   - Copyright Google LLC
+   - License: Apache License 2.0
+   - Files: app/vendor/mediapipe/, app/vendor/models/
+   - https://github.com/google-ai-edge/mediapipe
+
+2. ONNX Runtime Web
+   - Copyright Microsoft Corporation
+   - License: MIT
+   - Files: signs/vendor/onnx/
+   - https://github.com/microsoft/onnxruntime
+
+3. Bukva — Russian Sign Language alphabet dataset and model
+   - Authors: Kvanchiani, Surovtsev, Nagaev, Petrova, Kapitanov
+   - License: CC BY-SA 4.0 (variant); see signs/db/licenses/bukva-license.pdf
+   - Model: signs/db/models/bukva-mobilenetv2-tsm.onnx
+   - Dataset/classes: signs/db/dactyl.json
+   - https://github.com/ai-forever/bukva
+
+4. Slovo — Russian Sign Language dataset and model
+   - Authors: Kapitanov, Kvanchiani, Nagaev, Petrova
+   - License: CC BY-SA 4.0 (variant); see signs/db/licenses/slovo-license.pdf
+   - Model: signs/db/models/slovo-mvit16-4.onnx
+   - Annotations/classes: signs/db/slovo-annotations.csv,
+     signs/db/slovo-splits.json, signs/db/rsl-signs.json
+   - https://github.com/hukenovs/slovo
+
+If you redistribute the models or annotation-derived files, keep the
+attribution above and comply with CC BY-SA 4.0. The Apache-2.0 license for
+this repository does not relicense those assets.
+
+No warranty: this is a research/accessibility prototype, not a medical,
+legal or professional interpreting system.

@@ -24,8 +24,9 @@ const result = await page.evaluate(async () => ({
   words: document.querySelector('#text')?.value || '',
   mvit: await window.__slovo.testMViT(),
   dictionary: document.querySelectorAll('.dict-item').length,
+  videoImport: Boolean(document.querySelector('#import-video')),
 }));
 console.log(result);
 console.log('errors:', errors.length ? errors.slice(0, 5) : 'нет');
 await browser.close();
-if (!result.ready || !result.camera || !result.status.includes('MViT') || JSON.stringify(result.mvit?.shape) !== JSON.stringify([1,1001]) || result.dictionary < 10 || errors.length) process.exitCode = 1;
+if (!result.ready || !result.camera || !result.status.includes('MViT') || JSON.stringify(result.mvit?.shape) !== JSON.stringify([1,1001]) || result.dictionary < 10 || !result.videoImport || errors.length) process.exitCode = 1;
