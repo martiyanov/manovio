@@ -10,3 +10,4 @@ bookie-site.tar.gz
 signs/db/data/
 signs/db/models/slovo-*.onnx
 *.part
+releases/

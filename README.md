@@ -435,3 +435,13 @@ Bukva/Slovo остаются под **CC BY-SA 4.0 (variant)**; см. `NOTICE` �
 - **Приватный:** `tabletype-ops` (рядом с проектом) — финансы, лиды, пилоты,
   партнёры, домены. Кода продукта там нет.
 - Модели >10 МБ — в Releases/внешнем хранилище, не в Git.
+
+
+## On-prem релиз
+
+```sh
+VERSION=0.1.0-pilot node tools/package-release.mjs
+```
+
+Собирает `releases/` с tar.gz/zip, `SHA256SUMS` и метаданными. Модели
+включены в пакет, но не в Git. См. `docs/pilot/release.md`.
