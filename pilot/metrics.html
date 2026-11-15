@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Метрики пилота — RSL Accessibility</title>
+  <link rel="icon" href="data:," />
+  <style>
+    :root { --bg:#08111f; --panel:#101c30; --text:#e6eefb; --muted:#9fb0c8; --accent:#22d3ee; --line:rgba(148,163,184,.22); }
+    * { box-sizing:border-box; }
+    body { margin:0; background:#08111f; color:var(--text); font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+    main { max-width:1000px; margin:0 auto; padding:28px 18px 60px; }
+    h1 { font-size:28px; margin:0 0 6px; }
+    h2 { font-size:18px; margin:22px 0 10px; }
+    p { color:var(--muted); }
+    a { color:var(--accent); }
+    .grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+    .full { grid-column:1/-1; }
+    label { display:block; color:var(--muted); font-size:12px; margin-bottom:4px; }
+    input, select, textarea { width:100%; background:#020617; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px; font:inherit; }
+    textarea { min-height:70px; }
+    .card { border:1px solid var(--line); background:rgba(16,28,48,.9); border-radius:14px; padding:14px; margin:12px 0; }
+    .btn { border:1px solid var(--line); background:#0b1524; color:var(--text); border-radius:9px; padding:9px 12px; font:inherit; cursor:pointer; }
+    .btn.accent { border-color:rgba(34,211,238,.6); background:rgba(34,211,238,.15); font-weight:650; }
+    .row { display:flex; gap:8px; flex-wrap:wrap; margin:10px 0; }
+    .muted { color:var(--muted); font-size:12px; }
+    .stat { display:inline-block; border:1px solid var(--line); border-radius:999px; padding:4px 9px; margin:2px 4px 2px 0; font-size:12px; color:var(--muted); }
+    .list { font-size:13px; }
+    .list div { border-bottom:1px solid var(--line); padding:7px 0; display:flex; justify-content:space-between; gap:10px; }
+    .danger { color:#fb7185; }
+    @media (max-width:700px) { .grid { grid-template-columns:1fr; } }
+    @media print { body { background:#fff; color:#111; } p, .muted, label { color:#222; } .card { background:#fff; border-color:#bbb; } .no-print { display:none !important; } input, select, textarea { background:#fff; color:#111; border-color:#bbb; } }
+  </style>
+</head>
+<body>
+<main>
+  <p class="no-print"><a href="/pilot/">← к пилоту</a> · <a href="/pilot/for-organizations.html">оффер</a></p>
+  <h1>Метрики пилота</h1>
+  <p>Одна сессия — одна форма. Не вносите имена, телефоны и другие персональные данные. Экспорт — CSV/JSON.</p>
+
+  <div class="card no-print">
+    <form id="form">
+      <div class="grid">
+        <div><label>Организация</label><input name="organization" required /></div>
+        <div><label>Город</label><input name="city" /></div>
+        <div><label>Дата</label><input name="date" type="date" required /></div>
+        <div><label>Участников</label><input name="participants" type="number" min="0" /></div>
+        <div><label>Браузер / ОС / камера</label><input name="environment" /></div>
+        <div><label>Проверял(а)</label><input name="operator" /></div>
+        <div><label>Показов дактиля</label><input name="dactylTotal" type="number" min="0" /></div>
+        <div><label>Верно с дактиля</label><input name="dactylCorrect" type="number" min="0" /></div>
+        <div><label>Показов слов</label><input name="wordsTotal" type="number" min="0" /></div>
+        <div><label>Верно слов</label><input name="wordsCorrect" type="number" min="0" /></div>
+        <div><label>Первый результат, сек</label><input name="firstResultSec" type="number" step="0.1" min="0" /></div>
+        <div><label>Задержка, мс</label><input name="latencyMs" type="number" min="0" /></div>
+        <div><label>Ручных исправлений</label><input name="manualFixes" type="number" min="0" /></div>
+        <div><label>Удобство 1–5</label><input name="usability" type="number" min="1" max="5" /></div>
+        <div><label>Доверие 1–5</label><input name="trust" type="number" min="1" max="5" /></div>
+        <div><label>Готовность платить</label>
+          <select name="willingness">
+            <option value="">—</option>
+            <option>да</option><option>скорее да</option><option>не знаю</option><option>скорее нет</option><option>нет</option>
+          </select>
+        </div>
+        <div class="full"><label>Проблемные буквы/жесты</label><input name="problemSigns" /></div>
+        <div class="full"><label>Заметки</label><textarea name="notes"></textarea></div>
+      </div>
+      <div class="row">
+        <button class="btn accent" type="submit">Сохранить сессию</button>
+        <button class="btn" type="button" id="reset-form">Очистить форму</button>
+      </div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>Сводка</h2>
+    <div id="summary">пока нет сессий</div>
+    <div class="row no-print">
+      <button class="btn" id="export-csv">Экспорт CSV</button>
+      <button class="btn" id="export-json">Экспорт JSON</button>
+      <button class="btn" id="print">Печать отчёта</button>
+      <button class="btn danger" id="clear-all">Удалить все сессии</button>
+    </div>
+    <div id="list" class="list"></div>
+  </div>
+  <p class="muted">Критерий go/no-go: 3 платных пилота; точность в живых условиях; готовность платить. Отрицательный результат не подгонять.</p>
+</main>
+<script>
+  const KEY = 'tabletype.pilot.metrics.v1';
+  const form = document.getElementById('form');
+  const listEl = document.getElementById('list');
+  const summaryEl = document.getElementById('summary');
+  const read = () => { try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch { return []; } };
+  const write = (rows) => localStorage.setItem(KEY, JSON.stringify(rows));
+  const num = (v) => (v === '' || v == null ? null : Number(v));
+  const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : null);
+
+  function collect() {
+    const fd = new FormData(form);
+    const o = Object.fromEntries(fd.entries());
+    for (const k of ['participants','dactylTotal','dactylCorrect','wordsTotal','wordsCorrect','firstResultSec','latencyMs','manualFixes','usability','trust']) o[k] = num(o[k]);
+    o.dactylTop1 = pct(o.dactylCorrect, o.dactylTotal);
+    o.wordsTop1 = pct(o.wordsCorrect, o.wordsTotal);
+    o.at = new Date().toISOString();
+    return o;
+  }
+
+  function render() {
+    const rows = read();
+    listEl.innerHTML = '';
+    if (!rows.length) { summaryEl.textContent = 'пока нет сессий'; return; }
+    for (const r of rows) {
+      const div = document.createElement('div');
+      div.innerHTML = `<span>${r.date || ''} · ${r.organization || ''}${r.city ? ' (' + r.city + ')' : ''}</span><span>дактиль ${r.dactylTop1 ?? '—'}% · слова ${r.wordsTop1 ?? '—'}% · ${r.willingness || '—'}</span>`;
+      listEl.appendChild(div);
+    }
+    const sum = (k) => rows.map((r) => r[k]).filter((v) => typeof v === 'number').reduce((a, b) => a + b, 0);
+    const avg = (k) => { const v = rows.map((r) => r[k]).filter((x) => typeof x === 'number'); return v.length ? (v.reduce((a,b)=>a+b,0)/v.length).toFixed(1) : '—'; };
+    summaryEl.innerHTML = `<span class="stat">сессий: ${rows.length}</span><span class="stat">средний дактиль: ${avg('dactylTop1')}%</span><span class="stat">средние слова: ${avg('wordsTop1')}%</span><span class="stat">готовы платить: ${rows.filter((r) => r.willingness === 'да' || r.willingness === 'скорее да').length}</span>`;
+  }
+
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const rows = read(); rows.push(collect()); write(rows); form.reset(); render();
+  });
+  document.getElementById('reset-form').addEventListener('click', () => form.reset());
+  document.getElementById('clear-all').addEventListener('click', () => { if (confirm('Удалить все сессии?')) { write([]); render(); } });
+  document.getElementById('print').addEventListener('click', () => window.print());
+  document.getElementById('export-json').addEventListener('click', () => {
+    const blob = new Blob([JSON.stringify(read(), null, 2)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'pilot-metrics.json'; a.click(); URL.revokeObjectURL(a.href);
+  });
+  document.getElementById('export-csv').addEventListener('click', () => {
+    const rows = read(); if (!rows.length) return;
+    const keys = Object.keys(rows[0]);
+    const esc = (v) => '"' + String(v ?? '').replaceAll('"', '""') + '"';
+    const csv = [keys.join(','), ...rows.map((r) => keys.map((k) => esc(r[k])).join(','))].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'pilot-metrics.csv'; a.click(); URL.revokeObjectURL(a.href);
+  });
+  render();
+</script>
+</body>
+</html>
