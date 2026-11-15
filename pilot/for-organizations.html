@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Пилот RSL Accessibility для учреждения</title>
+  <link rel="icon" href="data:," />
+  <style>
+    :root { --bg:#08111f; --panel:#101c30; --text:#e6eefb; --muted:#9fb0c8; --accent:#22d3ee; --line:rgba(148,163,184,.22); }
+    * { box-sizing:border-box; }
+    body { margin:0; background:radial-gradient(1100px 650px at 20% -10%,#17305a,#08111f 60%); color:var(--text); font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; }
+    main { max-width:900px; margin:0 auto; padding:34px 20px 60px; }
+    h1 { font-size:34px; margin:0 0 8px; }
+    h2 { font-size:20px; margin:28px 0 10px; }
+    p, li { color:#c9d6e8; }
+    .lead { color:var(--muted); font-size:17px; }
+    .card { border:1px solid var(--line); background:rgba(16,28,48,.92); border-radius:16px; padding:18px; margin:14px 0; }
+    .price { font-size:28px; font-weight:750; color:var(--accent); }
+    .btn { display:inline-flex; padding:12px 16px; border-radius:10px; border:1px solid rgba(34,211,238,.6); background:rgba(34,211,238,.14); color:var(--text); font:inherit; font-weight:650; cursor:pointer; text-decoration:none; }
+    .muted { color:var(--muted); font-size:13px; }
+    table { width:100%; border-collapse:collapse; margin:10px 0; }
+    td, th { border-bottom:1px solid var(--line); padding:8px; text-align:left; vertical-align:top; }
+    th { color:var(--muted); font-size:13px; }
+    .warn { border-left:3px solid #fbbf24; background:rgba(251,191,36,.08); padding:10px 14px; border-radius:8px; }
+    @media print { body { background:#fff; color:#111; } p, li, .lead, .muted { color:#222; } .card { background:#fff; border-color:#bbb; } .btn { display:none; } a { color:#111; } }
+  </style>
+</head>
+<body>
+<main>
+  <p><a href="/pilot/" style="color:var(--accent)">← к странице теста</a></p>
+  <h1>Пилот RSL Accessibility</h1>
+  <p class="lead">Офлайн-тренажёр дактиля и изолированных жестов РЖЯ для школ, НКО, библиотек и центров реабилитации. Без установки приложений: браузер + камера, обработка локально.</p>
+
+  <div class="card">
+    <p><b>Что это:</b> учебный инструмент, а не переводчик фраз и не замена переводчику РЖЯ.</p>
+    <p><b>Кому:</b> учреждениям, которые знакомят с дактилем и дают практику.</p>
+    <p><b>Почему офлайн:</b> видео не уходит в облако; данные остаются в браузере.</p>
+  </div>
+
+  <h2>Что входит в пилот</h2>
+  <ul>
+    <li>установка на ваш домен/сервер или локальный ПК (HTTPS обязателен);</li>
+    <li><b>33 буквы дактиля</b>: Bukva + персональные образцы, «нет жеста», импорт видео, LOO-оценка;</li>
+    <li><b>изолированные жесты Slovo</b>: топ-5, словарь, проверка видео;</li>
+    <li>занятие/демо 60 минут и инструкция;</li>
+    <li>4 недели поддержки и короткий отчёт с метриками.</li>
+  </ul>
+
+  <h2>Сроки и цена</h2>
+  <table>
+    <tr><th>Этап</th><th>Срок</th></tr>
+    <tr><td>Установка</td><td>2–3 рабочих дня</td></tr>
+    <tr><td>Занятие/демо</td><td>1 день</td></tr>
+    <tr><td>Пилот</td><td>4 недели</td></tr>
+    <tr><td>Отчёт</td><td>3 рабочих дня</td></tr>
+  </table>
+  <p class="price">100–150 тыс. ₽</p>
+  <p class="muted">50% — старт, 50% — отчёт. После пилота: on-prem лицензия 150–300 тыс. ₽/год, поддержка 15–25%.</p>
+
+  <div class="card warn">
+    <b>Честные ограничения.</b> Точность зависит от камеры, света, ракурса и человека. На живых людях она может быть ниже тестовой. Это прототип; медицинских и юридических гарантий нет. Если точность ниже согласованного порога — пилот останавливается, вы получаете отчёт.
+  </div>
+
+  <h2>Что нужно от учреждения</h2>
+  <ul>
+    <li>компьютер с камерой и Chrome/Safari;</li>
+    <li>домен или локальный сервер с HTTPS;</li>
+    <li>1 ответственный сотрудник и 60 минут на занятие;</li>
+    <li>5–10 участников (по желанию) и согласие.</li>
+  </ul>
+
+  <div class="card">
+    <p><b>Запросить демо 20 минут</b> — напишите нам, указав учреждение, город и удобное время.</p>
+    <button class="btn" id="copy-mail">Скопировать текст письма</button>
+    <span class="muted" id="copy-status"></span>
+    <p class="muted">Контакт для заявок: укажите здесь ваш рабочий email/телефон перед публикацией страницы.</p>
+  </div>
+
+  <p class="muted">Публичная оферта не является договором. Условия, состав и цена фиксируются в пилотном соглашении.</p>
+</main>
+<script>
+  const text = `Здравствуйте! Мы делаем офлайн-тренажёр дактиля и изолированных жестов РЖЯ в браузере: камера обрабатывается локально, видео не уходит в облако. Это не замена переводчику, а учебный инструмент. Можем показать демо 20 минут и, если подойдёт, провести платный пилот с отчётом. Кому у вас это может быть интересно?`;
+  document.getElementById('copy-mail').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      document.getElementById('copy-status').textContent = 'скопировано';
+    } catch {
+      document.getElementById('copy-status').textContent = 'не удалось скопировать — выделите текст вручную';
+    }
+  });
+</script>
+</body>
+</html>
