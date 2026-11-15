@@ -421,3 +421,9 @@ tabletype/
 Код проекта — **Apache-2.0** (`LICENSE`). Модели, датасеты и аннотации
 Bukva/Slovo остаются под **CC BY-SA 4.0 (variant)**; см. `NOTICE` и
 `signs/db/licenses/`. Код Easy_sign не копировался; см. `docs/clean-room.md`.
+
+
+## Пилот для учреждений
+
+Комплект для первого платного пилота: [docs/pilot](docs/pilot/README.md) —
+оффер, программа занятия, согласие, on-prem чек-лист, метрики и таблица лидов.
